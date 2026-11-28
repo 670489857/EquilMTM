@@ -42,8 +42,6 @@ struct PairWizardView: View {
             bottomBar
         }
         .background(AapsUI.background)
-        .navigationTitle("配对")
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     @ViewBuilder

@@ -305,13 +305,23 @@ struct PairWizardSheet: View {
     let onClose: () -> Void
 
     var body: some View {
-        NavigationStack {
-            PairWizardView(model: model)
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+        VStack(spacing: 0) {
+            HStack {
                 Button("关闭") { onClose() }
+                    .font(.system(size: 16))
+                Spacer()
+                Text("配对")
+                    .font(.system(size: 17, weight: .semibold))
+                Spacer()
+                Text(AppInfo.versionText)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(AapsUI.background)
+            Divider()
+            PairWizardView(model: model)
         }
     }
 }
