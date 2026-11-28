@@ -300,6 +300,22 @@ extension Int32 {
     }
 }
 
+struct PairWizardSheet: View {
+    @ObservedObject var model: PumpViewModel
+    let onClose: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            PairWizardView(model: model)
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("关闭") { onClose() }
+            }
+        }
+    }
+}
+
 struct ContentRootView: View {
     @StateObject private var model = PumpViewModel()
     @State private var route: Route?
@@ -320,14 +336,7 @@ struct ContentRootView: View {
         .sheet(item: $route) { route in
             switch route {
             case .pair:
-                NavigationStack {
-                    PairWizardView(model: model)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                Button("关闭") { route = nil }
-                            }
-                        }
-                }
+                PairWizardSheet(model: model) { route = nil }
             case .scanner:
                 ScannerSheet(model: model)
             case .settings:

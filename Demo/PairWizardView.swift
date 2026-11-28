@@ -34,7 +34,7 @@ struct PairWizardView: View {
                     Text(step.title)
                         .font(.title3.weight(.semibold))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    body(for: step)
+                    stepBody(step)
                 }
                 .padding(20)
             }
@@ -47,8 +47,8 @@ struct PairWizardView: View {
     }
 
     @ViewBuilder
-    private func body(for step: Step) -> some View {
-        switch step {
+    private func stepBody(_ kind: Step) -> some View {
+        switch kind {
         case .assemble:
             VStack(alignment: .leading, spacing: 12) {
                 Callout(text: "把泵贴在身上之前，先在体外完成配对。泵开机后保持 1 米内。", level: .warning)
