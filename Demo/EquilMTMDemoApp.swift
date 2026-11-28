@@ -54,6 +54,13 @@ final class PumpViewModel: ObservableObject {
     @Published var debugLines: [String] = []
     @Published var scanning = false
     @Published var selectedID: UUID?
+    @Published var showAllDevices = false
+
+    var visibleDevices: [PumpDevice] {
+        showAllDevices ? devices : devices.filter { $0.isEquilNamed }
+    }
+
+    var equilCount: Int { devices.filter { $0.isEquilNamed }.count }
 
     private let session = PumpSession()
 
@@ -240,6 +247,8 @@ struct PumpView: View {
             List {
                 Section("蓝牙") {
                     HStack { Text("状态"); Spacer(); Text(vm.stateText).foregroundStyle(.secondary) }
+                    HStack { Text("已发现"); Spacer()
+                        Text("\(vm.devices.count) 台 / EQ \(vm.equilCount) 台").foregroundStyle(.secondary) }
                     HStack {
                         Button(vm.scanning ? "停止扫描" : "扫描设备") {
                             if vm.scanning { vm.stopScan() } else { vm.scan() }
@@ -249,7 +258,10 @@ struct PumpView: View {
                         Spacer()
                         Button("读状态") { vm.readAll() }
                     }
-                    ForEach(vm.devices) { device in
+                    Toggle("只显示 EQ 开头的设备", isOn: Binding(
+                        get: { !vm.showAllDevices },
+                        set: { vm.showAllDevices = !$0 }))
+                    ForEach(vm.visibleDevices) { device in
                         Button {
                             vm.connect(device)
                         } label: {
@@ -257,7 +269,8 @@ struct PumpView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(device.name)
                                         .foregroundStyle(device.looksLikePump ? Color.primary : Color.secondary)
-                                    Text("\(device.rssi) dBm  \(device.id.uuidString.prefix(8))")
+                                    Text("\(device.rssi) dBm  \(device.id.uuidString.prefix(8))"
+                                 + (device.isEquilNamed ? "  EQ" : ""))
                                         .font(.caption2.monospaced())
                                         .foregroundStyle(.secondary)
                                 }
@@ -270,6 +283,9 @@ struct PumpView: View {
                     }
                     if vm.devices.isEmpty {
                         Text(vm.scanning ? "正在扫描，保持泵在附近…" : "点「扫描设备」开始搜索")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else if vm.visibleDevices.isEmpty {
+                        Text("没发现 EQ 开头的设备（共 \(vm.devices.count) 台）。关掉上面的开关可以看全部。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }

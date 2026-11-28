@@ -8,10 +8,14 @@ public struct PumpDevice: Identifiable, Equatable {
     public var rssi: Int
     public var serviceUUIDs: [String]
 
-    /// 安卓端过滤条件是名字大写后包含 "EQUIL"；这里放宽到几个常见前缀，只用于排序提示
+    /// 泵的广播名以 EQ 开头（EQUIL…）；这是主过滤条件
+    public var isEquilNamed: Bool { name.uppercased().hasPrefix("EQ") }
+
+    /// 放宽的候选（EQ 之外的厂商关键字），只用于排序与提示
     public var looksLikePump: Bool {
+        if isEquilNamed { return true }
         let n = name.uppercased()
-        return n.contains("EQUIL") || n.contains("MTM") || n.contains("MICROTECH")
+        return n.contains("MTM") || n.contains("MICROTECH")
             || n.contains("WEITAI") || n.contains("微泰")
     }
 }
