@@ -16,6 +16,8 @@ targets:
       path: Demo/Info.plist
       properties:
         CFBundleDisplayName: 科研3包
+        CFBundleShortVersionString: "0.3.0"
+        CFBundleVersion: "3"
         UILaunchScreen: {}
         NSBluetoothAlwaysUsageDescription: 连接微泰贴敷泵以读取状态并下发基础率。
     dependencies:
