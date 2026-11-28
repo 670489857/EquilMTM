@@ -333,15 +333,8 @@ struct ContentRootView: View {
     var body: some View {
         NavigationStack {
             OverviewView(model: model, route: $route)
-                .navigationTitle("科研3包")
+                .navigationTitle("科研3包 \(AppInfo.versionText)")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Text(AppInfo.versionText)
-                            .font(.system(size: 12, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                }
         }
         .sheet(item: $route) { route in
             switch route {
