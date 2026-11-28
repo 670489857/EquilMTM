@@ -167,7 +167,7 @@ extension PumpBLE: CBCentralManagerDelegate {
             ?? "未命名设备"
         let services = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID])?
             .map(\.uuidString) ?? []
-        let advKeys = advertisementData.keys.map { $0.rawValue }.sorted().joined(separator: ",")
+        let advKeys = advertisementData.keys.sorted().joined(separator: ",")
         debug("广播 name=\(name) rssi=\(RSSI.intValue) services=\(services.joined(separator: "|")) keys=[\(advKeys)]")
         let device = PumpDevice(id: peripheral.identifier, name: name,
                                 rssi: RSSI.intValue, serviceUUIDs: services)
