@@ -1,0 +1,294 @@
+import SwiftUI
+import EquilMTMKit
+
+@main
+struct EquilMTMDemoApp: App {
+    var body: some Scene {
+        WindowGroup { ContentRootView() }
+    }
+}
+
+enum AppInfo {
+    static var version: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+    }
+    static var build: String {
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+    }
+    static var versionText: String { "\(version) (\(build))" }
+}
+
+enum Route: Identifiable {
+    case history
+    case settings
+    case scanner
+
+    var id: String {
+        switch self {
+        case .history: return "history"
+        case .settings: return "settings"
+        case .scanner: return "scanner"
+        }
+    }
+}
+
+final class PumpViewModel: ObservableObject {
+    // 连接
+    @Published var stateText = "未连接"
+    @Published var connected = false
+    @Published var scanning = false
+    @Published var devices: [PumpDevice] = []
+    @Published var selectedID: UUID?
+    @Published var showAllDevices = false
+    @Published var deviceName: String?
+
+    // 泵数据
+    @Published var mode: PumpRunMode?
+    @Published var lastDataTime: Date?
+    @Published var basalRates: [Double] = Array(repeating: 0, count: 48)
+    @Published var tempRate: Double?
+    @Published var tempRemainingMinutes: Int?
+    @Published var settings: [SettingIndex: Int] = [:]
+    @Published var bolusRatio: Int = 1
+    @Published var records: [HistoryRecord] = []
+    @Published var lastBolus: (units: Double, at: Date)?
+
+    // 日志
+    @Published var log: [String] = []
+    @Published var debugLines: [String] = []
+
+    let session = PumpSession()
+
+    var visibleDevices: [PumpDevice] {
+        showAllDevices ? devices : devices.filter { $0.isEquilNamed }
+    }
+    var equilCount: Int { devices.filter { $0.isEquilNamed }.count }
+
+    var reservoirUnits: Int? { nil }
+    var batteryPercent: Int? { nil }
+    var serialNumber: String? { deviceName }
+    var firmwareVersion: String? { nil }
+
+    var baseBasalRate: Double? {
+        let nonzero = basalRates.filter { $0 > 0 }
+        guard !nonzero.isEmpty else { return nil }
+        return basalRates.first
+    }
+
+    var tempBasalSummary: String? {
+        guard let tempRate, let tempRemainingMinutes else { return nil }
+        return String(format: "%.2f U/h · 剩 %d 分钟", tempRate, tempRemainingMinutes)
+    }
+
+    init() {
+        session.onState = { [weak self] state in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch state {
+                case .idle:
+                    self.stateText = "未连接"; self.connected = false; self.scanning = false
+                case .bluetoothOff:
+                    self.stateText = "蓝牙未打开"; self.connected = false; self.scanning = false
+                case .scanning:
+                    self.stateText = "扫描中…"; self.scanning = true
+                case .connecting:
+                    self.stateText = "连接中…"; self.scanning = false
+                case .ready:
+                    self.stateText = "已连接"; self.connected = true; self.scanning = false
+                    self.lastDataTime = Date()
+                case .failed(let reason):
+                    self.stateText = "失败：\(reason)"; self.connected = false; self.scanning = false
+                }
+            }
+        }
+        session.onDevices = { [weak self] list in
+            DispatchQueue.main.async { self?.devices = list }
+        }
+        session.onDebug = { [weak self] line in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.debugLines.insert(line, at: 0)
+                if self.debugLines.count > 80 { self.debugLines.removeLast() }
+            }
+        }
+        session.onMessage = { [weak self] message in
+            DispatchQueue.main.async { self?.handle(message) }
+        }
+    }
+
+    func scan() {
+        devices.removeAll()
+        append("开始扫描")
+        session.scan()
+    }
+    func stopScan() { session.stopScan() }
+    func connect(_ device: PumpDevice) {
+        selectedID = device.id
+        deviceName = device.name
+        session.connect(device)
+    }
+    func disconnect() {
+        session.disconnect()
+        connected = false
+    }
+
+    func refreshStatus() {
+        readMode()
+        readBasal()
+        readSetting()
+        readTemp()
+        append("刷新状态")
+    }
+
+    func readMode() {
+        session.send(PumpCommands.readMode())
+    }
+    func readBasal() {
+        session.send(PumpCommands.readBasalProfile())
+    }
+    func readSetting() {
+        session.send(PumpCommands.readSetting())
+    }
+    func readTemp() {
+        session.send(PumpCommands.readTemporaryProfile())
+    }
+    func readHistory() {
+        var message = PumpCommands.readHistory()
+        message.data = HistoryQuery.payload(index: Int32(records.count))
+        session.send(message)
+    }
+
+    func setRun(_ mode: PumpRunMode) {
+        session.send(PumpCommands.setRunMode(mode))
+        append("模式 → \(mode)")
+    }
+
+    func setBasal(_ rates: [Double]) {
+        session.send(PumpCommands.setBasalProfile(rates))
+        append("写入基础率")
+    }
+
+    func setTemp(rate: Double, minutes: Int) {
+        session.send(PumpCommands.setTemporaryBasal(rate: rate, minutes: minutes))
+        append(String(format: "临时基础率 %.2f U/h × %d 分钟", rate, minutes))
+    }
+
+    func deliverBolus(total: Double, extended: Double, minutes: Int) {
+        let plan = EntityCodec.bolusPlan(totalUnits: total, extendedUnits: extended,
+                                         intervalSeconds: minutes * 60, bolusRatio: bolusRatio)
+        session.send(PumpCommands.setBolus(plan: plan))
+        lastBolus = (total, Date())
+        append(String(format: "大剂量 %.2fU（扩展 %.2fU/%dmin）a0=%d i0=%d a1=%d i1=%d",
+                      total, extended, minutes,
+                      plan.immediateMilliUnits * 25, plan.immediatePulses,
+                      plan.extendedMilliUnits, plan.intervalSeconds))
+    }
+
+    func stopBolus() {
+        session.send(PumpCommands.stopBolus())
+        append("停止大剂量")
+    }
+
+    func prime(units: Double) {
+        session.send(PumpCommands.setPriming(units: units))
+        append(String(format: "排气 %.2fU → %d", units, (EntityCodec.milliUnits(units) * 4) / 25))
+    }
+
+    func rewind() {
+        session.send(PumpCommands.rewind())
+        append("回填")
+    }
+
+    private func handle(_ message: PumpMessage) {
+        lastDataTime = Date()
+        append("收到 op=\(message.operation) param=\(message.parameter) \(message.data.count)B")
+        switch (message.operation, message.parameter) {
+        case (PumpOperation.get, DeliveryParameter.basalProfile.rawValue):
+            parseBasal(message.data)
+        case (PumpOperation.get, DeliveryParameter.setting.rawValue):
+            if let parsed = EntityCodec.parseSetting(message.data) {
+                settings = parsed
+                if let ratio = parsed[.bolusRatio], ratio > 0 { bolusRatio = ratio }
+            }
+        case (PumpOperation.get, DeliveryParameter.mode.rawValue):
+            let raw = Int32(littleEndianData: message.data)
+            mode = PumpRunMode(rawValue: Int(raw))
+            append("运行模式 \(raw)")
+        case (PumpOperation.get, DeliveryParameter.temporaryProfile.rawValue):
+            parseTemp(message.data)
+        case (_, MonitorParameter.history.rawValue):
+            if let record = HistoryRecord.parse(message.data) {
+                records.insert(record, at: 0)
+            }
+        default:
+            break
+        }
+    }
+
+    private func parseBasal(_ data: Data) {
+        guard data.count >= 96 else { return }
+        let b = [UInt8](data)
+        basalRates = (0..<48).map { i in
+            Double(Int(b[i * 2]) | Int(b[i * 2 + 1]) << 8) / 1000
+        }
+    }
+
+    private func parseTemp(_ data: Data) {
+        guard data.count >= 8 else { return }
+        let b = [UInt8](data)
+        let amount = Int32(bitPattern: UInt32(b[0]) | UInt32(b[1]) << 8
+            | UInt32(b[2]) << 16 | UInt32(b[3]) << 24)
+        let minutes = Int32(bitPattern: UInt32(b[4]) | UInt32(b[5]) << 8
+            | UInt32(b[6]) << 16 | UInt32(b[7]) << 24)
+        if amount < 0 {
+            tempRate = Double(UInt32(bitPattern: amount) & 0x7FFF_FFFF) / 100
+        } else {
+            tempRate = Double(amount) / 1000
+        }
+        tempRemainingMinutes = Int(minutes)
+    }
+
+    private func append(_ line: String) {
+        log.insert("\(DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium))  \(line)", at: 0)
+        if log.count > 60 { log.removeLast() }
+    }
+}
+
+extension Int32 {
+    init(littleEndianData data: Data) {
+        let b = [UInt8](data.prefix(4))
+        guard b.count == 4 else { self = 0; return }
+        self = Int32(bitPattern: UInt32(b[0]) | UInt32(b[1]) << 8
+            | UInt32(b[2]) << 16 | UInt32(b[3]) << 24)
+    }
+}
+
+struct ContentRootView: View {
+    @StateObject private var model = PumpViewModel()
+    @State private var route: Route?
+
+    var body: some View {
+        NavigationStack {
+            OverviewView(model: model, route: $route)
+                .navigationTitle("科研3包")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Text(AppInfo.versionText)
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+        }
+        .sheet(item: $route) { route in
+            switch route {
+            case .scanner:
+                ScannerSheet(model: model)
+            case .settings:
+                SettingsSheet(model: model)
+            case .history:
+                HistorySheet(model: model)
+            }
+        }
+    }
+}

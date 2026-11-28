@@ -12,20 +12,25 @@ targets:
     platform: iOS
     sources:
       - path: Demo
+      - path: Demo/Resources
+        buildPhase: resources
     info:
       path: Demo/Info.plist
       properties:
         CFBundleDisplayName: 科研3包
-        CFBundleShortVersionString: "0.3.0"
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: "0.4.0"
+        CFBundleVersion: "4"
         UILaunchScreen: {}
-        NSBluetoothAlwaysUsageDescription: 连接微泰贴敷泵以读取状态并下发基础率。
+        NSBluetoothAlwaysUsageDescription: 用于连接并控制微泰贴敷式胰岛素泵。
+        NSBluetoothPeripheralUsageDescription: 用于连接并控制微泰贴敷式胰岛素泵。
+        UIBackgroundModes:
+          - bluetooth-central
     dependencies:
       - package: EquilMTMKit
         product: EquilMTMKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.equilmtm.app
-        MARKETING_VERSION: "0.3.0"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "0.4.0"
+        CURRENT_PROJECT_VERSION: "4"
         SWIFT_VERSION: "5.9"
