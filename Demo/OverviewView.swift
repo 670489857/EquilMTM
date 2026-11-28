@@ -206,6 +206,10 @@ struct OverviewView: View {
                 }
             }
 
+            TileAction(title: "换敷贴", systemImage: "arrow.triangle.2.circlepath",
+                       tint: AapsUI.accent, enabled: model.paired && model.connected) {
+                route = .change
+            }
             TileAction(title: "设置", systemImage: "gearshape",
                        tint: AapsUI.accent) {
                 route = .settings

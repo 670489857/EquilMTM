@@ -267,7 +267,10 @@ public enum PumpCommands {
                 EntityCodec.priming(units))
     }
 
-    public static func rewind() -> PumpMessage {
-        message(PumpBus.deliveryPort, .set, DeliveryParameter.rewinding.rawValue)
+    /// 推杆退回：vendor `setRewinding(amount)` 同样走 `amount*4/25`。
+    /// 200U → 32000 步，和 AAPS 换储药器写的 32000 步对齐；泵到底会自己停。
+    public static func rewind(units: Double = 200) -> PumpMessage {
+        message(PumpBus.deliveryPort, .set, DeliveryParameter.rewinding.rawValue,
+                EntityCodec.priming(units))
     }
 }

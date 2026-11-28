@@ -20,6 +20,7 @@ enum AppInfo {
 
 enum Route: Identifiable {
     case pair
+    case change
     case history
     case settings
     case scanner
@@ -27,6 +28,7 @@ enum Route: Identifiable {
     var id: String {
         switch self {
         case .pair: return "pair"
+        case .change: return "change"
         case .history: return "history"
         case .settings: return "settings"
         case .scanner: return "scanner"
@@ -58,6 +60,13 @@ final class PumpViewModel: ObservableObject {
     @Published var pumpModelCode: Int?          // EntityDevice.model：泵里存的密码，0 表示没设
     @Published var pairStatus = ""
     @Published var paired = false
+
+    // 换敷贴向导
+    @Published var changeBusy = false
+    @Published var changeStatus = ""
+    @Published var primeUnitsTotal: Double = 0
+    private var opCompletion: ((Bool) -> Void)?
+    private var opWatchdog: DispatchWorkItem?
     private var pendingPassword: Int?
 
     // 日志
@@ -215,16 +224,58 @@ final class PumpViewModel: ObservableObject {
 
     func prime(units: Double) {
         session.send(PumpCommands.setPriming(units: units))
+        primeUnitsTotal += units
         append(String(format: "排气 %.2fU → %d", units, (EntityCodec.milliUnits(units) * 4) / 25))
     }
 
-    func rewind() {
-        session.send(PumpCommands.rewind())
-        append("回填")
+    /// 推杆退回：等到泵回报（或 30 秒超时）才回调，界面据此决定能不能进下一步。
+    func rewind(completion: ((Bool) -> Void)? = nil) {
+        guard paired, connected, !changeBusy else {
+            changeStatus = "未配对或未连接，先把泵连上"
+            completion?(false)
+            return
+        }
+        primeUnitsTotal = 0
+        runTracked(PumpCommands.rewind(),
+                   status: "已发送推杆退回，等待泵走到底（最长 30 秒）…",
+                   done: "推杆已退到底，可以取下旧储药器",
+                   completion: completion)
+    }
+
+    private func runTracked(_ message: PumpMessage, status: String, done: String,
+                            completion: ((Bool) -> Void)?) {
+        changeBusy = true
+        changeStatus = status
+        opCompletion = completion
+        session.send(message)
+        opWatchdog?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.changeBusy else { return }
+            self.changeBusy = false
+            self.changeStatus = "命令已发出，但泵 30 秒内没有回报 —— 目视确认推杆已停再继续"
+            self.opCompletion?(false)
+            self.opCompletion = nil
+        }
+        opWatchdog = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: item)
+    }
+
+    private func finishTracked(_ ok: Bool, _ text: String) {
+        guard changeBusy else { return }
+        opWatchdog?.cancel(); opWatchdog = nil
+        changeBusy = false
+        changeStatus = text
+        let c = opCompletion; opCompletion = nil
+        c?(ok)
     }
 
     private func handle(_ message: PumpMessage) {
         lastDataTime = Date()
+        if changeBusy, message.sourcePort == PumpBus.deliveryPort,
+           message.operation == .acknowledge || message.operation == .notify {
+            finishTracked(true, message.parameter == DeliveryParameter.rewinding.rawValue
+                          ? "推杆已退到底，可以取下旧储药器" : "泵已回报，继续下一步")
+        }
         append("收到 op=\(message.operation) param=\(message.parameter) \(message.data.count)B")
         switch (message.operation, message.parameter) {
         case (PumpOperation.get, DeliveryParameter.basalProfile.rawValue):
@@ -326,6 +377,32 @@ struct PairWizardSheet: View {
     }
 }
 
+struct ChangeWizardSheet: View {
+    @ObservedObject var model: PumpViewModel
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button("关闭") { onClose() }
+                    .font(.system(size: 16))
+                Spacer()
+                Text("换敷贴")
+                    .font(.system(size: 17, weight: .semibold))
+                Spacer()
+                Text(AppInfo.versionText)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(AapsUI.background)
+            Divider()
+            ChangeWizardView(model: model)
+        }
+    }
+}
+
 struct ContentRootView: View {
     @StateObject private var model = PumpViewModel()
     @State private var route: Route?
@@ -340,6 +417,8 @@ struct ContentRootView: View {
             switch route {
             case .pair:
                 PairWizardSheet(model: model) { self.route = nil }
+            case .change:
+                ChangeWizardSheet(model: model) { self.route = nil }
             case .scanner:
                 ScannerSheet(model: model)
             case .settings:
