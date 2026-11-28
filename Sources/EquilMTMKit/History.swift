@@ -38,6 +38,20 @@ public struct HistoryRecord: Equatable {
         )
     }
 
+    /// `EntityHistory.getStatus()` 取的是同一条记录的 parameterByte0/1 与 short0/1：
+    /// battery = parameterByte0 & 0xFF（0…100），reservoir = parameterByte1 & 0xFF（U），
+    /// 两个速度 = short * 0.00625（`EquilDecodeUtils.decodeSpeedToUH`）。
+    public var batteryPercent: Int? {
+        let v = parameterBytes[0] & 0xFF
+        return (v > 0 && v <= 100) ? v : nil
+    }
+    public var reservoirUnits: Int? {
+        let v = parameterBytes[1] & 0xFF
+        return v > 0 ? v : nil
+    }
+    public var basalSpeedUH: Double { Double(parameterShorts[0]) * 0.00625 }
+    public var bolusSpeedUH: Double { Double(parameterShorts[1]) * 0.00625 }
+
     /// 设备时钟打包成 64 位：秒 + 分×100 + 时×1e4 + 日×1e6 + 月×1e8 + 年×1e10
     public var deviceTime: UInt64 {
         UInt64(second) + UInt64(minute) * 100 + UInt64(hour) * 10_000

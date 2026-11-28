@@ -80,10 +80,10 @@ final class PumpViewModel: ObservableObject {
     }
     var equilCount: Int { devices.filter { $0.isEquilNamed }.count }
 
-    var reservoirUnits: Int? { nil }
-    var batteryPercent: Int? { nil }
+    @Published var reservoirUnits: Int?
+    @Published var batteryPercent: Int?
+    @Published var firmwareVersion: String?
     var serialNumber: String? { deviceName }
-    var firmwareVersion: String? { nil }
 
     var baseBasalRate: Double? {
         let nonzero = basalRates.filter { $0 > 0 }
@@ -296,6 +296,8 @@ final class PumpViewModel: ObservableObject {
                 deviceInfo = message.data
                 let model = Int32(littleEndianData: message.data.subdata(in: 8..<12))
                 pumpModelCode = Int(model)
+                let version = Int32(littleEndianData: message.data.subdata(in: 12..<16))
+                if version > 0 { firmwareVersion = "v\(version)" }
                 pairStatus = "读到泵信息，密码位=\(model)"
                 if let pw = pendingPassword {
                     pendingPassword = nil
@@ -307,10 +309,21 @@ final class PumpViewModel: ObservableObject {
         case (_, MonitorParameter.history.rawValue):
             if let record = HistoryRecord.parse(message.data) {
                 records.insert(record, at: 0)
+                applyStatus(record)
             }
         default:
-            break
+            // 泵主动上报的监控帧也带同一条 18 字节状态记录
+            if message.sourcePort == PumpBus.monitorPort,
+               let record = HistoryRecord.parse(message.data) {
+                applyStatus(record)
+            }
         }
+    }
+
+    /// 电量/余量只在泵上报的状态记录里，AAPS 的 MonitorInfo 也是从这里取的。
+    private func applyStatus(_ record: HistoryRecord) {
+        if let b = record.batteryPercent { batteryPercent = b }
+        if let r = record.reservoirUnits { reservoirUnits = r }
     }
 
     private func parseBasal(_ data: Data) {
