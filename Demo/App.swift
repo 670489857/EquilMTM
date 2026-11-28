@@ -339,7 +339,7 @@ struct ContentRootView: View {
         .sheet(item: $route) { route in
             switch route {
             case .pair:
-                PairWizardSheet(model: model) { route = nil }
+                PairWizardSheet(model: model) { self.route = nil }
             case .scanner:
                 ScannerSheet(model: model)
             case .settings:
