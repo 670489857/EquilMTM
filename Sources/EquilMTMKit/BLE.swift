@@ -33,6 +33,8 @@ public final class PumpBLE: NSObject {
     public var onStateChange: ((State) -> Void)?
     public var onDevices: (([PumpDevice]) -> Void)?
     public var onReceive: ((Data) -> Void)?
+    /// 原始诊断行：中央状态、扫描调用、每条广播、连接握手，全部原样吐出
+    public var onDebug: ((String) -> Void)?
 
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
@@ -47,12 +49,29 @@ public final class PumpBLE: NSObject {
     public override init() {
         super.init()
         central = CBCentralManager(delegate: self, queue: .main)
+        debug("init CBCentralManager, state=\(Self.describe(central.state))")
     }
+
+    static func describe(_ state: CBManagerState) -> String {
+        switch state {
+        case .poweredOn: return "poweredOn(5)"
+        case .poweredOff: return "poweredOff(4)"
+        case .unauthorized: return "unauthorized(3)"
+        case .unsupported: return "unsupported(2)"
+        case .resetting: return "resetting(1)"
+        case .unknown: return "unknown(0)"
+        @unknown default: return "other(\(state.rawValue))"
+        }
+    }
+
+    private func debug(_ line: String) { onDebug?(line) }
 
     /// 不过滤 service：泵的广播包里不一定带 F000，靠名字和用户选择
     public func startScan() {
+        debug("startScan() 调用, 当前 CB 状态=\(Self.describe(central.state))")
         guard central.state == .poweredOn else {
             pendingScan = true
+            debug("扫描被拦下：CB 状态不是 poweredOn")
             onStateChange?(central.state == .unauthorized ? .failed("蓝牙权限被拒绝") : .bluetoothOff)
             return
         }
@@ -62,6 +81,7 @@ public final class PumpBLE: NSObject {
         onStateChange?(.scanning)
         central.scanForPeripherals(withServices: nil,
                                    options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        debug("已调用 scanForPeripherals(withServices: nil, allowDuplicates: true)")
         scanTimer?.invalidate()
         scanTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: false) { [weak self] _ in
             self?.stopScan()
@@ -69,6 +89,7 @@ public final class PumpBLE: NSObject {
     }
 
     public func stopScan() {
+        debug("stopScan() 调用")
         scanTimer?.invalidate()
         scanTimer = nil
         central.stopScan()
@@ -80,6 +101,7 @@ public final class PumpBLE: NSObject {
             onStateChange?(.failed("设备已失效，请重新扫描"))
             return
         }
+        debug("connect -> \(device.name) (\(device.id.uuidString))")
         stopScan()
         self.peripheral = entry.peripheral
         entry.peripheral.delegate = self
@@ -122,6 +144,7 @@ public enum BLEError: Error {
 
 extension PumpBLE: CBCentralManagerDelegate {
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        debug("centralManagerDidUpdateState -> \(Self.describe(central.state))")
         switch central.state {
         case .poweredOn:
             onStateChange?(.idle)
@@ -144,6 +167,8 @@ extension PumpBLE: CBCentralManagerDelegate {
             ?? "未命名设备"
         let services = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID])?
             .map(\.uuidString) ?? []
+        let advKeys = advertisementData.keys.map { $0.rawValue }.sorted().joined(separator: ",")
+        debug("广播 name=\(name) rssi=\(RSSI.intValue) services=\(services.joined(separator: "|")) keys=[\(advKeys)]")
         let device = PumpDevice(id: peripheral.identifier, name: name,
                                 rssi: RSSI.intValue, serviceUUIDs: services)
         found[peripheral.identifier] = (peripheral, device)
@@ -151,6 +176,7 @@ extension PumpBLE: CBCentralManagerDelegate {
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        debug("didConnect，开始找服务 F000")
         peripheral.discoverServices([Self.serviceUUID])
     }
 
@@ -168,6 +194,7 @@ extension PumpBLE: CBCentralManagerDelegate {
 
 extension PumpBLE: CBPeripheralDelegate {
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        debug("didDiscoverServices -> \(peripheral.services?.map { $0.uuid.uuidString }.joined(separator: ",") ?? "nil") err=\(error?.localizedDescription ?? "none")")
         guard let services = peripheral.services, !services.isEmpty else {
             onStateChange?(.failed("没有发现 F000 服务"))
             return
@@ -180,6 +207,7 @@ extension PumpBLE: CBPeripheralDelegate {
     public func peripheral(_ peripheral: CBPeripheral,
                            didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard let chars = service.characteristics else { return }
+        debug("service \(service.uuid.uuidString) chars=\(chars.map { $0.uuid.uuidString }.joined(separator: ","))")
         // 优先精确匹配 F001；否则退一步取第一个可写特征
         let exact = chars.first { $0.uuid == Self.characteristicUUID }
         let writable = chars.first { $0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse) }

@@ -51,6 +51,7 @@ final class PumpViewModel: ObservableObject {
     @Published var log: [String] = []
     @Published var bolusRatio: Int = 1
     @Published var devices: [PumpDevice] = []
+    @Published var debugLines: [String] = []
     @Published var scanning = false
     @Published var selectedID: UUID?
 
@@ -72,6 +73,15 @@ final class PumpViewModel: ObservableObject {
         session.onMessage = { [weak self] message in
             DispatchQueue.main.async { self?.handle(message) }
         }
+        session.onDebug = { [weak self] line in
+            DispatchQueue.main.async {
+                self?.debugLines.insert(line, at: 0)
+                if self?.debugLines.count ?? 0 > 80 { self?.debugLines.removeLast() }
+                if line.contains("扫描被拦下") || line.contains("startScan") {
+                    self?.append(line)
+                }
+            }
+        }
         session.onDevices = { [weak self] list in
             DispatchQueue.main.async {
                 self?.devices = list
@@ -84,7 +94,11 @@ final class PumpViewModel: ObservableObject {
         }
     }
 
-    func scan() { session.scan() }
+    func scan() {
+        debugLines.removeAll()
+        append("点了扫描")
+        session.scan()
+    }
     func stopScan() { session.stopScan() }
     func connect(_ device: PumpDevice) {
         selectedID = device.id
@@ -360,12 +374,21 @@ struct PumpView: View {
                     }
                 }
 
+                Section("诊断（蓝牙原始事件）") {
+                    Text("版本 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") / \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")")
+                        .font(.caption.monospaced()).foregroundStyle(.secondary)
+                    ForEach(vm.debugLines.indices, id: \.self) { i in
+                        Text(vm.debugLines[i]).font(.caption2.monospaced())
+                    }
+                }
+
                 Section("日志") {
                     ForEach(vm.log, id: \.self) { line in
                         Text(line).font(.caption.monospaced())
                     }
                 }
             }
+            .buttonStyle(.borderless)
             .navigationTitle("微泰 MTM-1")
             .alert(item: $pending) { action in
                 Alert(title: Text(action.title),

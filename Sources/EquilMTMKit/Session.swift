@@ -9,6 +9,7 @@ public final class PumpSession {
     public var onFrame: ((Frame) -> Void)?
     public var onState: ((PumpBLE.State) -> Void)?
     public var onDevices: (([PumpDevice]) -> Void)?
+    public var onDebug: ((String) -> Void)?
 
     public let ble = PumpBLE()
     private var decoder = FrameDecoder()
@@ -23,6 +24,7 @@ public final class PumpSession {
         ble.onReceive = { [weak self] data in self?.receive(data) }
         ble.onStateChange = { [weak self] state in self?.onState?(state) }
         ble.onDevices = { [weak self] devices in self?.onDevices?(devices) }
+        ble.onDebug = { [weak self] line in self?.onDebug?(line) }
     }
 
     public func scan() { ble.startScan() }
