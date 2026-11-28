@@ -132,20 +132,6 @@ public enum EntityCodec {
         return data
     }
 
-    /// 读设备信息：GET system 0 / parameter 0，数据是 EntityNumber(0,0) 的 4 字节
-    public static func readDevice() -> PumpMessage {
-        message(PumpBus.systemPort, .get, 0, Data([0, 0, 0, 0]))
-    }
-
-    /// 写配对密码：SET system 0 / parameter 0，数据是 20 字节 EntityDevice，model 字段（偏移 8..11）= 密码
-    public static func setDevicePassword(deviceInfo: Data, password: Int) -> PumpMessage {
-        var data = deviceInfo
-        if data.count < 20 { data = Data(repeating: 0, count: 20) }
-        let pw = Int32(password).littleEndian
-        data.replaceSubrange(8..<12, with: withUnsafeBytes(of: pw, Array.init))
-        return message(PumpBus.systemPort, .set, 0, data)
-    }
-
     /// 排气：`setPriming` 里 `amount * 4 / 25`（整数截断），单 int32
     public static func priming(_ units: Double) -> Data {
         let value = (milliUnits(units) * 4) / 25
@@ -222,6 +208,20 @@ public enum PumpCommands {
 
     public static func readHistory() -> PumpMessage {
         message(PumpBus.monitorPort, .get, MonitorParameter.history.rawValue)
+    }
+
+    /// 读设备信息：GET system 0 / parameter 0，4 字节 EntityNumber
+    public static func readDevice() -> PumpMessage {
+        message(PumpBus.systemPort, .get, 0, Data([0, 0, 0, 0]))
+    }
+
+    /// 写配对密码：SET system 0 / parameter 0，20 字节 EntityDevice，model 字段（偏移 8..11）= 密码
+    public static func setDevicePassword(deviceInfo: Data, password: Int) -> PumpMessage {
+        var data = deviceInfo
+        if data.count < 20 { data = Data(repeating: 0, count: 20) }
+        let pw = Int32(password).littleEndian
+        data.replaceSubrange(8..<12, with: withUnsafeBytes(of: pw, Array.init))
+        return message(PumpBus.systemPort, .set, 0, data)
     }
 
     // 写
