@@ -1,0 +1,260 @@
+import SwiftUI
+import EquilMTMKit
+
+/// 配对向导，分步结构与 equil-controller 的 WizardView 一致：
+/// 进度条 → 标题 → 内容 → 底部按钮。
+struct PairWizardView: View {
+    @ObservedObject var model: PumpViewModel
+
+    enum Step: Int, CaseIterable {
+        case assemble, scanPick, password, confirm
+
+        var title: String {
+            switch self {
+            case .assemble: return "装配"
+            case .scanPick: return "选择泵"
+            case .password: return "输入配对密码"
+            case .confirm:  return "确认配对"
+            }
+        }
+    }
+
+    @State private var step: Step = .assemble
+    @State private var password = ""
+    @State private var showAll = false
+
+    private var steps: [Step] { Step.allCases }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            StepProgressIndicator(current: step.rawValue + 1, total: steps.count)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(step.title)
+                        .font(.title3.weight(.semibold))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    body(for: step)
+                }
+                .padding(20)
+            }
+
+            bottomBar
+        }
+        .background(AapsUI.background)
+        .navigationTitle("配对")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder
+    private func body(for step: Step) -> some View {
+        switch step {
+        case .assemble:
+            VStack(alignment: .leading, spacing: 12) {
+                Callout(text: "把泵贴在身上之前，先在体外完成配对。泵开机后保持 1 米内。", level: .warning)
+                AapsCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        CardTitle(title: "需要准备")
+                        Bullet("泵已装电池并开机（指示灯闪烁）")
+                        Bullet("手机蓝牙打开，App 已获得蓝牙权限")
+                        Bullet("泵没有被别的控制器（泵控制器 / 另一台手机）连着")
+                    }
+                }
+            }
+
+        case .scanPick:
+            VStack(alignment: .leading, spacing: 12) {
+                AapsCard {
+                    VStack(spacing: 8) {
+                        Toggle("显示全部蓝牙设备（诊断用）", isOn: $showAll)
+                            .font(.system(size: 14))
+                        HStack(spacing: 10) {
+                            smallButton(model.scanning ? "停止扫描" : "开始扫描") {
+                                if model.scanning { model.stopScan() } else { model.scan() }
+                            }
+                        }
+                        Text(model.scanning ? "扫描中…" : "已发现 \(model.visibleDevices.count) 台")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                AapsCard {
+                    VStack(alignment: .leading, spacing: 0) {
+                        let list = showAll ? model.devices : model.visibleDevices
+                        if list.isEmpty {
+                            Text("列表为空。确认泵已开机，或打开上面的诊断开关看看附近有没有 BLE 设备。")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, 8)
+                        } else {
+                            ForEach(list) { dev in
+                                Button {
+                                    model.connect(dev)
+                                    step = .password
+                                } label: {
+                                    devRow(dev)
+                                }
+                                .buttonStyle(.plain)
+                                Divider()
+                            }
+                        }
+                    }
+                }
+            }
+
+        case .password:
+            VStack(alignment: .leading, spacing: 14) {
+                AapsCard {
+                    VStack(spacing: 0) {
+                        InfoRow(label: "设备", value: model.deviceName ?? "-")
+                        Divider()
+                        InfoRow(label: "连接状态", value: model.stateText,
+                                level: model.connected ? .success : .warning)
+                        Divider()
+                        InfoRow(label: "泵内密码位", value: model.pumpModelCode.map { "\($0)" } ?? "-")
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("配对密码（4 位，可留空）")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(password.count)/4")
+                            .font(.caption2).monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    FieldShell {
+                        TextField("0-9 / A-F", text: $password)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .font(.system(.body, design: .monospaced))
+                    }
+                }
+
+                Text("密码只允许 0-9 与 A-F；留空表示不改泵里现有密码。这个值会写进泵的 model 字段，解绑时还要用它。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if !model.pairStatus.isEmpty {
+                    Callout(text: model.pairStatus, level: model.paired ? .normal : .warning)
+                }
+            }
+
+        case .confirm:
+            VStack(alignment: .leading, spacing: 12) {
+                AapsCard {
+                    VStack(spacing: 0) {
+                        InfoRow(label: "设备", value: model.deviceName ?? "-")
+                        Divider()
+                        InfoRow(label: "连接", value: model.stateText,
+                                level: model.connected ? .success : .warning)
+                        Divider()
+                        InfoRow(label: "密码", value: password.isEmpty ? "不改（留空）" : password)
+                    }
+                }
+                Callout(text: "配对完成后泵就归这台手机控制，别的控制器连不上。要换回去必须先解绑。", level: .warning)
+            }
+        }
+    }
+
+    private func devRow(_ dev: PumpDevice) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: dev.isEquilNamed ? "checkmark.circle.fill" : "dot.radiowaves.left.and.right")
+                .foregroundStyle(dev.isEquilNamed ? .green : .secondary)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(dev.name)
+                    .font(.system(.subheadline, design: .monospaced))
+                    .foregroundStyle(dev.isEquilNamed ? .green : .primary)
+                    .lineLimit(1)
+                Text("\(dev.rssi) dBm")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 6)
+            if model.selectedID == dev.id {
+                Text("已选").font(.caption2).foregroundStyle(AapsUI.accent)
+            }
+        }
+        .contentShape(Rectangle())
+        .padding(.vertical, 10)
+    }
+
+    private var bottomBar: some View {
+        HStack(spacing: 10) {
+            if step != .assemble {
+                Button("上一步") { goBack() }
+                    .buttonStyle(.bordered)
+                    .frame(maxWidth: .infinity)
+            }
+            Button(primaryTitle) { goNext() }
+                .buttonStyle(.borderedProminent)
+                .frame(maxWidth: .infinity)
+                .disabled(primaryDisabled)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(AapsUI.background)
+    }
+
+    private var primaryTitle: String {
+        switch step {
+        case .assemble: return "开始扫描"
+        case .scanPick: return "重新扫描"
+        case .password: return model.paired ? "下一步" : "写入配对"
+        case .confirm:  return "完成"
+        }
+    }
+
+    private var primaryDisabled: Bool {
+        switch step {
+        case .scanPick: return false
+        case .password: return !model.connected
+        default: return false
+        }
+    }
+
+    private func goBack() {
+        if let prev = Step(rawValue: step.rawValue - 1) { step = prev }
+    }
+
+    private func goNext() {
+        switch step {
+        case .assemble:
+            step = .scanPick
+            model.scan()
+        case .scanPick:
+            if !model.scanning { model.scan() }
+        case .password:
+            if model.paired {
+                step = .confirm
+            } else if let value = Int(passwordHex, radix: 16) ?? Int(password) {
+                model.pair(password: value)
+            } else if password.isEmpty {
+                model.pair(password: 0)
+            }
+        case .confirm:
+            model.refreshStatus()
+        }
+    }
+
+    private var passwordHex: String {
+        password.uppercased().filter { "0123456789ABCDEF".contains($0) }
+    }
+
+    private func smallButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(AapsUI.accent)
+                .frame(maxWidth: .infinity)
+                .frame(height: 38)
+                .background(AapsUI.accent.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+}

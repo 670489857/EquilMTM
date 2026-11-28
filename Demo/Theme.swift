@@ -118,3 +118,61 @@ struct RowDivider: View {
         Divider().padding(.vertical, 8)
     }
 }
+
+// MARK: - 向导用的小组件（与 equil-controller 同名同款）
+
+struct StepProgressIndicator: View {
+    let current: Int
+    let total: Int
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 4) {
+                ForEach(1...max(total, 1), id: \.self) { i in
+                    Capsule()
+                        .fill(i <= current ? Color.accentColor : Color(.tertiarySystemFill))
+                        .frame(height: 4)
+                }
+            }
+            Text("第 \(min(current, total)) / \(total) 步")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+    }
+}
+
+struct Bullet: View {
+    let text: String
+    init(_ t: String) { text = t }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text("•").foregroundStyle(.secondary)
+            Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct Callout: View {
+    let text: String
+    var level: StatusLevel = .warning
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: level.symbolName ?? "info.circle")
+                .font(.footnote)
+                .foregroundStyle(level.valueColor)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(level.containerBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}

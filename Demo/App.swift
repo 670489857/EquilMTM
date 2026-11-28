@@ -19,12 +19,14 @@ enum AppInfo {
 }
 
 enum Route: Identifiable {
+    case pair
     case history
     case settings
     case scanner
 
     var id: String {
         switch self {
+        case .pair: return "pair"
         case .history: return "history"
         case .settings: return "settings"
         case .scanner: return "scanner"
@@ -52,6 +54,11 @@ final class PumpViewModel: ObservableObject {
     @Published var bolusRatio: Int = 1
     @Published var records: [HistoryRecord] = []
     @Published var lastBolus: (units: Double, at: Date)?
+    @Published var deviceInfo: Data?
+    @Published var pumpModelCode: Int?          // EntityDevice.model：泵里存的密码，0 表示没设
+    @Published var pairStatus = ""
+    @Published var paired = false
+    private var pendingPassword: Int?
 
     // 日志
     @Published var log: [String] = []
@@ -113,6 +120,23 @@ final class PumpViewModel: ObservableObject {
         }
         session.onMessage = { [weak self] message in
             DispatchQueue.main.async { self?.handle(message) }
+        }
+    }
+
+    func readDeviceInfo() {
+        session.send(PumpCommands.readDevice())
+        pairStatus = "正在读取泵信息…"
+    }
+
+    /// 配对最后一步：把 4 位密码写进泵（0 表示清除密码）
+    func pair(password: Int) {
+        if let info = deviceInfo {
+            session.send(PumpCommands.setDevicePassword(deviceInfo: info, password: password))
+            pairStatus = "正在写入配对密码…"
+            paired = true
+        } else {
+            pendingPassword = password
+            readDeviceInfo()
         }
     }
 
@@ -216,6 +240,19 @@ final class PumpViewModel: ObservableObject {
             append("运行模式 \(raw)")
         case (PumpOperation.get, DeliveryParameter.temporaryProfile.rawValue):
             parseTemp(message.data)
+        case (PumpOperation.get, 0) where message.sourcePort == PumpBus.systemPort:
+            if message.data.count >= 20 {
+                deviceInfo = message.data
+                let model = Int32(littleEndianData: message.data.subdata(in: 8..<12))
+                pumpModelCode = Int(model)
+                pairStatus = "读到泵信息，密码位=\(model)"
+                if let pw = pendingPassword {
+                    pendingPassword = nil
+                    session.send(PumpCommands.setDevicePassword(deviceInfo: message.data, password: pw))
+                    paired = true
+                    pairStatus = "已写入配对密码"
+                }
+            }
         case (_, MonitorParameter.history.rawValue):
             if let record = HistoryRecord.parse(message.data) {
                 records.insert(record, at: 0)
@@ -282,6 +319,15 @@ struct ContentRootView: View {
         }
         .sheet(item: $route) { route in
             switch route {
+            case .pair:
+                NavigationStack {
+                    PairWizardView(model: model)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button("关闭") { route = nil }
+                            }
+                        }
+                }
             case .scanner:
                 ScannerSheet(model: model)
             case .settings:

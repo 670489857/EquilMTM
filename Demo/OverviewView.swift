@@ -176,9 +176,16 @@ struct OverviewView: View {
     private var actionTiles: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3),
                   spacing: 10) {
-            TileAction(title: "扫描连接", systemImage: "antenna.radiowaves.left.and.right",
-                       tint: .orange) {
-                route = .scanner
+            if model.paired {
+                TileAction(title: "扫描连接", systemImage: "antenna.radiowaves.left.and.right",
+                           tint: .orange) {
+                    route = .scanner
+                }
+            } else {
+                TileAction(title: "配对 EQUIL", systemImage: "link",
+                           tint: .orange) {
+                    route = .pair
+                }
             }
 
             switch model.mode {
@@ -221,7 +228,7 @@ struct OverviewView: View {
     private var hintText: some View {
         Group {
             if !model.connected {
-                Text("请点「扫描连接」搜索附近的微泰泵。")
+                Text("请选择「配对 EQUIL」开始添加微泰泵。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
