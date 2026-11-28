@@ -127,7 +127,7 @@ struct ScannerSheet: View {
                     .truncationMode(.middle)
                 Text(dev.isEquilNamed ? "EQ 前缀" : "名字不含 EQ")
                     .font(.caption2)
-                    .foregroundStyle(dev.isEquilNamed ? .secondary : .orange)
+                    .foregroundStyle(dev.isEquilNamed ? Color.secondary : Color.orange)
             }
             Spacer(minLength: 6)
             VStack(alignment: .trailing, spacing: 2) {
