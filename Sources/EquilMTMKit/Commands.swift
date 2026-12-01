@@ -138,6 +138,40 @@ public enum EntityCodec {
         return Data(withUnsafeBytes(of: Int32(value).littleEndian, Array.init))
     }
 
+    /// EntityDevice 是否可安全回写：20 字节、6 字节设备 ID 非全 0/全 FF、endian 合法。
+    /// 校验不过就绝不能 SET，否则会用垃圾覆盖泵里的身份/密码。
+    public static func deviceInfoValid(_ data: Data) -> Bool {
+        guard data.count == 20 else { return false }
+        let b = [UInt8](data)
+        let id = Array(b[0..<6])
+        if id.allSatisfy({ $0 == 0x00 }) || id.allSatisfy({ $0 == 0xFF }) { return false }
+        if b[6] != 0 && b[6] != 1 { return false }
+        let model = int32(data, 8)
+        let version = int32(data, 12)
+        let capacity = int32(data, 16)
+        if model < 0 || version < 0 || capacity < 0 { return false }
+        return true
+    }
+
+    /// 设备 ID（6 字节）的十六进制串，用来确认这次写的就是刚连上的那台泵
+    public static func deviceIdentifier(_ data: Data) -> String? {
+        guard deviceInfoValid(data) else { return nil }
+        return [UInt8](data[0..<6]).map { String(format: "%02X", $0) }.joined()
+    }
+
+    public static func devicePassword(_ data: Data) -> Int? {
+        guard deviceInfoValid(data) else { return nil }
+        return Int(int32(data, 8))
+    }
+
+    private static func int32(_ data: Data, _ offset: Int) -> Int32 {
+        let b = [UInt8](data)
+        guard offset + 4 <= b.count else { return 0 }
+        let v = UInt32(b[offset]) | UInt32(b[offset + 1]) << 8
+            | UInt32(b[offset + 2]) << 16 | UInt32(b[offset + 3]) << 24
+        return Int32(bitPattern: v)
+    }
+
     /// EntityNumber 序列化为 4 字节小端 int（setMode 走的这条）
     public static func number(_ value: Int) -> Data {
         Data(withUnsafeBytes(of: Int32(value).littleEndian, Array.init))
@@ -217,8 +251,9 @@ public enum PumpCommands {
 
     /// 写配对密码：SET system 0 / parameter 0，20 字节 EntityDevice，model 字段（偏移 8..11）= 密码
     public static func setDevicePassword(deviceInfo: Data, password: Int) -> PumpMessage {
+        // 不做任何“补零”：填 0 会把 6 字节设备 ID 写成 0，泵就不认了。
+        precondition(EntityCodec.deviceInfoValid(deviceInfo), "deviceInfo 校验不通过，禁止回写")
         var data = deviceInfo
-        if data.count < 20 { data = Data(repeating: 0, count: 20) }
         let pw = Int32(password).littleEndian
         data.replaceSubrange(8..<12, with: withUnsafeBytes(of: pw, Array.init))
         return message(PumpBus.systemPort, .set, 0, data)

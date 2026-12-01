@@ -60,6 +60,10 @@ final class PumpViewModel: ObservableObject {
     @Published var pumpModelCode: Int?          // EntityDevice.model：泵里存的密码，0 表示没设
     @Published var pairStatus = ""
     @Published var paired = false
+    @Published var needsOverwriteConfirm = false
+    @Published var allowOverwrite = false
+    @Published var pairBusy = false
+    @Published var allowNonEquilWrite = false
 
     // 换敷贴向导
     @Published var changeBusy = false
@@ -67,7 +71,9 @@ final class PumpViewModel: ObservableObject {
     @Published var primeUnitsTotal: Double = 0
     private var opCompletion: ((Bool) -> Void)?
     private var opWatchdog: DispatchWorkItem?
-    private var pendingPassword: Int?
+    private var pendingPairPassword: Int?
+    private var pairCheckAttempts = 0
+    private var lastDeviceID: String?
 
     // 日志
     @Published var log: [String] = []
@@ -133,19 +139,66 @@ final class PumpViewModel: ObservableObject {
     }
 
     func readDeviceInfo() {
+        guard connected else {
+            pairStatus = "未连接，读不到设备信息"
+            return
+        }
         session.send(PumpCommands.readDevice())
         pairStatus = "正在读取泵信息…"
     }
 
-    /// 配对最后一步：把 4 位密码写进泵（0 表示清除密码）
+    /// 配对最后一步：把 4 位密码写进泵（0 表示清除密码）。
+    /// 只有读回校验一致才算配对成功，避免界面说已配对、泵其实没接受。
     func pair(password: Int) {
-        if let info = deviceInfo {
-            session.send(PumpCommands.setDevicePassword(deviceInfo: info, password: password))
-            pairStatus = "正在写入配对密码…"
-            paired = true
-        } else {
-            pendingPassword = password
-            readDeviceInfo()
+        guard connected else {
+            pairStatus = "未连接，不能写泵"
+            paired = false
+            return
+        }
+        guard let info = deviceInfo, EntityCodec.deviceInfoValid(info) else {
+            pairStatus = "还没读到有效的设备信息（20 字节 EntityDevice），请先重新读取"
+            paired = false
+            return
+        }
+        let nameLooksEquil = (deviceName ?? "").uppercased().hasPrefix("EQ")
+        if !nameLooksEquil && !allowNonEquilWrite {
+            pairStatus = "设备名不是 EQ 开头，可能不是贴敷泵。确认这台确实是 MTM-1 再勾选下面的开关"
+            paired = false
+            return
+        }
+        guard let id = EntityCodec.deviceIdentifier(info),
+              id == lastDeviceID else {
+            pairStatus = "设备 ID 与本次连接不一致，已拒绝写入"
+            paired = false
+            return
+        }
+        // 泵里已有密码且和新值不同：覆盖会让原密码失效，必须显式确认
+        if let existing = pumpModelCode, existing != 0, existing != password, !allowOverwrite {
+            needsOverwriteConfirm = true
+            pairStatus = "泵内已有密码 \(existing)，覆盖会替换它；勾选「确认覆盖」后再写入"
+            paired = false
+            return
+        }
+        pendingPairPassword = password
+        pairCheckAttempts = 0
+        paired = false
+        pairBusy = true
+        session.send(PumpCommands.setDevicePassword(deviceInfo: info, password: password))
+        pairStatus = "密码已发出，2 秒后读回校验…"
+        scheduleReadBack(after: 2.0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 9) { [weak self] in
+            guard let self, self.pendingPairPassword != nil else { return }
+            self.pendingPairPassword = nil
+            self.pairBusy = false
+            self.paired = false
+            self.pairStatus = "9 秒内没有读到校验回包。泵可能没接受这次写入，可重试；不要连续猛点"
+        }
+    }
+
+    private func scheduleReadBack(after delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.connected, self.pendingPairPassword != nil else { return }
+            self.session.send(PumpCommands.readDevice())
         }
     }
 
@@ -166,10 +219,15 @@ final class PumpViewModel: ObservableObject {
     }
 
     func refreshStatus() {
+        guard connected else {
+            append("未连接，刷新未发送")
+            return
+        }
+        // 四条 GET 之间留间隔，避免泵端一次收太多命令丢包
         readMode()
-        readBasal()
-        readSetting()
-        readTemp()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.readBasal() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.readSetting() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in self?.readTemp() }
         append("刷新状态")
     }
 
@@ -191,22 +249,40 @@ final class PumpViewModel: ObservableObject {
         session.send(message)
     }
 
+    /// 未连接/未配对时的写命令一律拦在这里，避免“界面说发了、其实没发”。
+    @discardableResult
+    private func canSend(needPair: Bool = false) -> Bool {
+        if !connected {
+            append("未连接，命令未发送")
+            return false
+        }
+        if needPair && !paired {
+            append("未配对，命令未发送")
+            return false
+        }
+        return true
+    }
+
     func setRun(_ mode: PumpRunMode) {
+        guard canSend(needPair: true) else { return }
         session.send(PumpCommands.setRunMode(mode))
         append("模式 → \(mode)")
     }
 
     func setBasal(_ rates: [Double]) {
+        guard canSend(needPair: true) else { return }
         session.send(PumpCommands.setBasalProfile(rates))
         append("写入基础率")
     }
 
     func setTemp(rate: Double, minutes: Int) {
+        guard canSend(needPair: true) else { return }
         session.send(PumpCommands.setTemporaryBasal(rate: rate, minutes: minutes))
         append(String(format: "临时基础率 %.2f U/h × %d 分钟", rate, minutes))
     }
 
     func deliverBolus(total: Double, extended: Double, minutes: Int) {
+        guard canSend(needPair: true) else { return }
         let plan = EntityCodec.bolusPlan(totalUnits: total, extendedUnits: extended,
                                          intervalSeconds: minutes * 60, bolusRatio: bolusRatio)
         session.send(PumpCommands.setBolus(plan: plan))
@@ -218,11 +294,13 @@ final class PumpViewModel: ObservableObject {
     }
 
     func stopBolus() {
+        guard canSend(needPair: true) else { return }
         session.send(PumpCommands.stopBolus())
         append("停止大剂量")
     }
 
     func prime(units: Double) {
+        guard canSend(needPair: true) else { return }
         session.send(PumpCommands.setPriming(units: units))
         primeUnitsTotal += units
         append(String(format: "排气 %.2fU → %d", units, (EntityCodec.milliUnits(units) * 4) / 25))
@@ -292,18 +370,35 @@ final class PumpViewModel: ObservableObject {
         case (PumpOperation.get, DeliveryParameter.temporaryProfile.rawValue):
             parseTemp(message.data)
         case (PumpOperation.get, 0) where message.sourcePort == PumpBus.systemPort:
-            if message.data.count >= 20 {
-                deviceInfo = message.data
-                let model = Int32(littleEndianData: message.data.subdata(in: 8..<12))
-                pumpModelCode = Int(model)
-                let version = Int32(littleEndianData: message.data.subdata(in: 12..<16))
-                if version > 0 { firmwareVersion = "v\(version)" }
+            guard EntityCodec.deviceInfoValid(message.data) else {
+                pairStatus = "泵回包不是有效的 EntityDevice（\(message.data.count)B / ID 全 0 或 FF），已拒绝任何回写"
+                return
+            }
+            deviceInfo = message.data
+            let model = Int32(littleEndianData: message.data.subdata(in: 8..<12))
+            pumpModelCode = Int(model)
+            let version = Int32(littleEndianData: message.data.subdata(in: 12..<16))
+            if version > 0 { firmwareVersion = "v\(version)" }
+            lastDeviceID = EntityCodec.deviceIdentifier(message.data)
+            if pendingPairPassword == nil {
                 pairStatus = "读到泵信息，密码位=\(model)"
-                if let pw = pendingPassword {
-                    pendingPassword = nil
-                    session.send(PumpCommands.setDevicePassword(deviceInfo: message.data, password: pw))
+            } else if let pending = pendingPairPassword {
+                if model == pending {
+                    pendingPairPassword = nil
+                    pairCheckAttempts = 0
+                    pairBusy = false
                     paired = true
-                    pairStatus = "已写入配对密码"
+                    needsOverwriteConfirm = false
+                    pairStatus = "配对成功：泵内密码位已变成 \(model)"
+                } else if pairCheckAttempts < 2 {
+                    pairCheckAttempts += 1
+                    pairStatus = "读回 \(model)，与写入的 \(pending) 不一致，重试 \(pairCheckAttempts)/2…"
+                    scheduleReadBack(after: 2.0)
+                } else {
+                    pendingPairPassword = nil
+                    pairBusy = false
+                    paired = false
+                    pairStatus = "写入没生效：读回 \(model)，期望 \(pending)。泵仍能连接，可重试"
                 }
             }
         case (_, MonitorParameter.history.rawValue):

@@ -114,9 +114,16 @@ struct PairWizardView: View {
                     }
                 }
 
+                if let n = model.deviceName, !n.uppercased().hasPrefix("EQ") {
+                    Callout(text: "当前选的是「\(n)」，名字不是 EQ 开头。往非贴敷泵写 EntityDevice 有风险，确认型号后再打开开关。",
+                            level: .critical)
+                    Toggle("确认这是微泰 MTM-1 贴敷泵", isOn: $model.allowNonEquilWrite)
+                        .font(.system(size: 14))
+                }
+
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("配对密码（4 位，可留空）")
+                        Text("配对密码（4 位，可留空 = 写 0）")
                             .font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Text("\(password.count)/4")
@@ -131,10 +138,18 @@ struct PairWizardView: View {
                     }
                 }
 
-                Text("密码只允许 0-9 与 A-F；留空表示不改泵里现有密码。这个值会写进泵的 model 字段，解绑时还要用它。")
+                Text("密码只允许 0-9 与 A-F；留空等于写入 0（清除泵内密码），不是「不改」。这个值会写进泵的 model 字段，解绑时还要用它。")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+
+                if let existing = model.pumpModelCode, existing != 0, !password.isEmpty,
+                   Int(password, radix: 16) != existing, !model.allowOverwrite {
+                    Callout(text: "泵内已存在密码 \(existing)。再写入新值会替换它，原密码就失效了 —— 确认这台泵归你管再打开下面的开关。",
+                            level: .critical)
+                    Toggle("确认覆盖泵内已有密码", isOn: $model.allowOverwrite)
+                        .font(.system(size: 14))
+                }
 
                 if !model.pairStatus.isEmpty {
                     Callout(text: model.pairStatus, level: model.paired ? .normal : .warning)
@@ -202,7 +217,7 @@ struct PairWizardView: View {
         switch step {
         case .assemble: return "开始扫描"
         case .scanPick: return "重新扫描"
-        case .password: return model.paired ? "下一步" : "写入配对"
+        case .password: return model.pairBusy ? "校验中…" : (model.paired ? "下一步" : "写入配对")
         case .confirm:  return "完成"
         }
     }
@@ -210,7 +225,7 @@ struct PairWizardView: View {
     private var primaryDisabled: Bool {
         switch step {
         case .scanPick: return false
-        case .password: return !model.connected
+        case .password: return !model.connected || model.pairBusy
         default: return false
         }
     }

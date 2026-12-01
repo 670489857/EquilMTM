@@ -17,11 +17,15 @@ struct SettingsSheet: View {
     enum ConfirmKind: Identifiable {
         case bolus(total: Double, extended: Double, minutes: Int)
         case prime(units: Double)
+        case basal(rates: [Double])
+        case temp(rate: Double, minutes: Int)
 
         var id: String {
             switch self {
             case .bolus(let t, let e, let m): return "b\(t)-\(e)-\(m)"
             case .prime(let u): return "p\(u)"
+            case .basal(let r): return "b\(r.reduce(0, +))"
+            case .temp(let r, let m): return "t\(r)-\(m)"
             }
         }
     }
@@ -73,6 +77,21 @@ struct SettingsSheet: View {
                                  message: Text(String(format: "排气 %.2f U", units)),
                                  primaryButton: .destructive(Text("确认下发")) {
                                      model.prime(units: units)
+                                 },
+                                 secondaryButton: .cancel(Text("取消")))
+                case let .basal(rates):
+                    let total = rates.reduce(0, +)
+                    return Alert(title: Text("确认写入基础率"),
+                                 message: Text(String(format: "48 段合计 %.2f U/天。写错会直接影响输注，确认无误再下发。", total)),
+                                 primaryButton: .destructive(Text("确认写入")) {
+                                     model.setBasal(rates)
+                                 },
+                                 secondaryButton: .cancel(Text("取消")))
+                case let .temp(rate, minutes):
+                    return Alert(title: Text("确认临时基础率"),
+                                 message: Text(String(format: "%.2f U/h × %d 分钟", rate, minutes)),
+                                 primaryButton: .destructive(Text("确认下发")) {
+                                     model.setTemp(rate: rate, minutes: minutes)
                                  },
                                  secondaryButton: .cancel(Text("取消")))
                 }
@@ -153,7 +172,7 @@ struct SettingsSheet: View {
                     let rate = Double(tempRate) ?? 0
                     let mins = Int(tempMinutes) ?? 0
                     guard mins > 0 else { return }
-                    model.setTemp(rate: rate, minutes: mins)
+                    pendingConfirm = .temp(rate: rate, minutes: mins)
                 }
             }
         }
@@ -235,7 +254,7 @@ struct SettingsSheet: View {
                 HStack(spacing: 10) {
                     smallButton("读基础率", enabled: model.connected) { model.readBasal() }
                     smallButton("按当前值写入", tint: .orange, enabled: model.connected) {
-                        model.setBasal(model.basalRates)
+                        pendingConfirm = .basal(rates: model.basalRates)
                     }
                 }
             }
