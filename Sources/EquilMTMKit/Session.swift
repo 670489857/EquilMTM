@@ -59,6 +59,12 @@ public final class PumpSession {
     private func receive(_ data: Data) {
         for frame in decoder.feed(data) {
             onFrame?(frame)
+            if !frame.isCRCOK {
+                // 不丢弃（怕泵端 CRC 覆盖范围与本地假设不同），但一定留痕，方便判断“异常帧”
+                onDebug?(String(format: "⚠️ CRC 不符 src=%d dst=%d op=%d param=%d %dB",
+                                frame.sourcePort, frame.targetPort,
+                                frame.operation.rawValue, frame.data.count, frame.data.count))
+            }
             if let message = assembler.accept(frame) { onMessage?(message) }
         }
     }

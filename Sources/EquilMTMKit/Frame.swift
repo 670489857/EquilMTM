@@ -138,11 +138,20 @@ public struct FrameDecoder {
 public struct MessageAssembler {
     private var buffer: Data = Data()
     private var lastOffset = 0
+    private var sourcePort: UInt8 = 0
+    private var targetPort: UInt8 = 0
 
     public init() {}
 
     public mutating func accept(_ frame: Frame) -> PumpMessage? {
-        if frame.fragmentOffset == 0 { buffer = Data(); lastOffset = 0 }
+        if frame.fragmentOffset == 0 {
+            buffer = Data(); lastOffset = 0
+            sourcePort = frame.sourcePort; targetPort = frame.targetPort
+        } else if frame.sourcePort != sourcePort || frame.targetPort != targetPort {
+            // 端口变了说明是另一条消息的碎片，别拼到一起
+            buffer = Data(); lastOffset = 0
+            return nil
+        }
         guard Int(frame.fragmentOffset) == lastOffset else { return nil }
         buffer.append(frame.data)
         lastOffset += frame.data.count

@@ -63,6 +63,7 @@ final class PumpViewModel: ObservableObject {
     @Published var needsOverwriteConfirm = false
     @Published var allowOverwrite = false
     @Published var pairBusy = false
+    @Published var pairedDeviceName: String? = UserDefaults.standard.string(forKey: "pairedDeviceName")
     @Published var allowNonEquilWrite = false
     @Published var restorePassword: Int?      // 上一次已知的泵内密码，可一键写回
     private var previousPairPassword: Int?
@@ -120,6 +121,11 @@ final class PumpViewModel: ObservableObject {
                 case .ready:
                     self.stateText = "已连接"; self.connected = true; self.scanning = false
                     self.lastDataTime = Date()
+                    // 连上就读 EntityDevice：配对写保护靠这份档案，不能沿用旧值
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                        guard let self, self.connected else { return }
+                        self.session.send(PumpCommands.readDevice())
+                    }
                 case .failed(let reason):
                     self.stateText = "失败：\(reason)"; self.connected = false; self.scanning = false
                 }
@@ -182,6 +188,7 @@ final class PumpViewModel: ObservableObject {
             return
         }
         previousPairPassword = pumpModelCode
+        if let prev = pumpModelCode, prev != password { restorePassword = prev }
         pendingPairPassword = password
         pairCheckAttempts = 0
         paired = false
@@ -230,6 +237,17 @@ final class PumpViewModel: ObservableObject {
     func connect(_ device: PumpDevice) {
         selectedID = device.id
         deviceName = device.name
+        // 换设备/重连时必须丢掉上一台的档案，否则可能把 A 泵的 EntityDevice 写到 B 泵
+        deviceInfo = nil
+        pumpModelCode = nil
+        lastDeviceID = nil
+        restorePassword = nil
+        previousPairPassword = nil
+        needsOverwriteConfirm = false
+        pendingPairPassword = nil
+        pairBusy = false
+        pairStatus = ""
+        if let pairedName = pairedDeviceName, pairedName != device.name { paired = false }
         session.connect(device)
     }
     func disconnect() {
@@ -271,6 +289,10 @@ final class PumpViewModel: ObservableObject {
     /// 未连接/未配对时的写命令一律拦在这里，避免“界面说发了、其实没发”。
     @discardableResult
     private func canSend(needPair: Bool = false) -> Bool {
+        if changeBusy {
+            append("换敷贴/退回正在进行，等它结束再发命令")
+            return false
+        }
         if !connected {
             append("未连接，命令未发送")
             return false
@@ -282,10 +304,12 @@ final class PumpViewModel: ObservableObject {
         return true
     }
 
-    func setRun(_ mode: PumpRunMode) {
-        guard canSend(needPair: true) else { return }
+    @discardableResult
+    func setRun(_ mode: PumpRunMode) -> Bool {
+        guard canSend(needPair: true) else { return false }
         session.send(PumpCommands.setRunMode(mode))
         append("模式 → \(mode)")
+        return true
     }
 
     func setBasal(_ rates: [Double]) {
@@ -369,7 +393,9 @@ final class PumpViewModel: ObservableObject {
     private func handle(_ message: PumpMessage) {
         lastDataTime = Date()
         if changeBusy, message.sourcePort == PumpBus.deliveryPort,
-           message.operation == .acknowledge || message.operation == .notify {
+           message.operation == .acknowledge
+            || (message.operation == .notify
+                && message.parameter == DeliveryParameter.rewinding.rawValue) {
             finishTracked(true, message.parameter == DeliveryParameter.rewinding.rawValue
                           ? "推杆已退到底，可以取下旧储药器" : "泵已回报，继续下一步")
         }
@@ -413,6 +439,8 @@ final class PumpViewModel: ObservableObject {
                     } else {
                         restorePassword = nil
                     }
+                    pairedDeviceName = deviceName
+                    UserDefaults.standard.set(deviceName, forKey: "pairedDeviceName")
                     pairStatus = "配对成功：泵内密码位已变成 \(model)"
                 } else if pairCheckAttempts < 2 {
                     pairCheckAttempts += 1
@@ -440,8 +468,10 @@ final class PumpViewModel: ObservableObject {
     }
 
     /// 电量/余量只在泵上报的状态记录里，AAPS 的 MonitorInfo 也是从这里取的。
+    /// 只认「电量位合法(1…100)」的记录，避免把历史事件的 parameter 误当电量/余量。
     private func applyStatus(_ record: HistoryRecord) {
-        if let b = record.batteryPercent { batteryPercent = b }
+        guard let b = record.batteryPercent else { return }
+        batteryPercent = b
         if let r = record.reservoirUnits { reservoirUnits = r }
     }
 

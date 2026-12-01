@@ -113,6 +113,9 @@ struct PairWizardView: View {
                         InfoRow(label: "泵内密码位", value: model.pumpModelCode.map { "\($0)" } ?? "-")
                     }
                 }
+                Button("重新读取泵信息") { model.readDeviceInfo() }
+                    .buttonStyle(.bordered)
+                    .disabled(!model.connected)
 
                 if let n = model.deviceName, !n.uppercased().hasPrefix("EQ") {
                     Callout(text: "当前选的是「\(n)」，名字不是 EQ 开头。往非贴敷泵写 EntityDevice 有风险，确认型号后再打开开关。",
@@ -138,7 +141,7 @@ struct PairWizardView: View {
                     }
                 }
 
-                Text("密码只允许 0-9 与 A-F；留空等于写入 0（清除泵内密码），不是「不改」。这个值会写进泵的 model 字段，解绑时还要用它。")
+                Text("按十六进制写入：\(passwordNumericText)。只允许 0-9 与 A-F；留空等于写入 0（清除泵内密码），不是「不改」。这个值会写进泵的 model 字段，解绑时还要用它。")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -151,7 +154,7 @@ struct PairWizardView: View {
                         .font(.system(size: 14))
                 }
 
-                if let prev = model.restorePassword, model.paired {
+                if let prev = model.restorePassword {
                     Callout(text: "泵内密码已从 \(prev) 改成新值。如果输错了，可以一键写回旧值；写回同样会读回校验。",
                             level: .warning)
                     Button("写回旧密码 \(prev)") { model.restorePreviousPassword() }
@@ -252,10 +255,12 @@ struct PairWizardView: View {
         case .password:
             if model.paired {
                 step = .confirm
-            } else if let value = Int(passwordHex, radix: 16) ?? Int(password) {
-                model.pair(password: value)
             } else if password.isEmpty {
                 model.pair(password: 0)
+            } else if passwordHex.count == password.count, let value = Int(passwordHex, radix: 16) {
+                model.pair(password: value)
+            } else {
+                model.pairStatus = "密码只能含 0-9 / A-F；非法字符不会被写入"
             }
         case .confirm:
             model.refreshStatus()
@@ -264,6 +269,12 @@ struct PairWizardView: View {
 
     private var passwordHex: String {
         password.uppercased().filter { "0123456789ABCDEF".contains($0) }
+    }
+
+    private var passwordNumericText: String {
+        if passwordHex.isEmpty { return "0" }
+        let v = Int(passwordHex, radix: 16) ?? 0
+        return "\(passwordHex) = \(v)"
     }
 
     private func smallButton(_ title: String, action: @escaping () -> Void) -> some View {

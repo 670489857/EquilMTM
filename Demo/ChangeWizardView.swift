@@ -21,6 +21,8 @@ struct ChangeWizardView: View {
 
     @State private var step: Step = .changeInsulin
     @State private var primeOnce: Double = 2.0
+    @State private var confirmRetract = false
+    @State private var primeCooldown = false
 
     private var steps: [Step] { Step.allCases }
 
@@ -42,6 +44,14 @@ struct ChangeWizardView: View {
             bottomBar
         }
         .background(AapsUI.background)
+        .alert("确认推杆退回？", isPresented: $confirmRetract) {
+            Button("取消", role: .cancel) {}
+            Button("退回", role: .destructive) {
+                model.rewind { ok in if ok { step = .assemble } }
+            }
+        } message: {
+            Text("会真的驱动推杆。先把泵从身上取下，再继续。")
+        }
     }
 
     @ViewBuilder
@@ -116,10 +126,13 @@ struct ChangeWizardView: View {
                         }
                         .foregroundStyle(AapsUI.accent)
 
-                        smallButton(model.changeBusy ? "推进中…" : "开始排气") {
+                        smallButton(model.changeBusy ? "推进中…" : (primeCooldown ? "等待泵响应…" : "开始排气")) {
+                            guard !primeCooldown else { return }
                             model.prime(units: primeOnce)
+                            primeCooldown = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { primeCooldown = false }
                         }
-                        .disabled(model.changeBusy || !model.connected || !model.paired)
+                        .disabled(model.changeBusy || primeCooldown || !model.connected || !model.paired)
 
                         InfoRow(label: "本次已排气",
                                 value: model.primeUnitsTotal > 0
@@ -208,9 +221,7 @@ struct ChangeWizardView: View {
     private func goNext() {
         switch step {
         case .changeInsulin:
-            model.rewind { ok in
-                if ok { step = .assemble }
-            }
+            confirmRetract = true
 
         case .assemble:
             step = .fill
@@ -221,13 +232,13 @@ struct ChangeWizardView: View {
                 return
             }
             // 排气完成 → 自动切运行中；停在这一页失败，再点一次重试。
-            model.setRun(.run)
-            step = .confirm
+            if model.setRun(.run) { step = .confirm }
 
         case .confirm:
-            model.setRun(.run)
-            model.changeStatus = ""
-            model.primeUnitsTotal = 0
+            if model.setRun(.run) {
+                model.changeStatus = ""
+                model.primeUnitsTotal = 0
+            }
         }
     }
 
