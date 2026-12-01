@@ -112,3 +112,22 @@ address
 1. 连接后是否要先发一条 system 模块（port 0）的 SET 消息做握手。
 2. `mode=0`（ACK）与 `mode=1`（NO_ACK）分别对应哪些命令；泵的 ACK 是独立帧还是带 operation=6 的应答。
 3. 超时重发次数（Java 层未见显式重试常量，可能由 `MessageList` 的定时器驱动）。
+
+## 锁泵风险与写保护（v0.7.0）
+
+`SET system 0/parameter 0` 是唯一会改写泵身份的命令，payload 就是 20 字节 `EntityDevice`
+（6 字节 ID + endian + type + model(密码) + version + capacity）。写错这一帧的代价是泵不再认这台手机，
+所以代码里加了几道硬门槛，任何一道不过都不发 SET：
+
+1. **长度必须是 20 字节**。旧实现里 `if data.count < 20 { 补 0 }` 会把 6 字节设备 ID 写成 `00 00 00 00 00 00`，
+   这是最典型的“写废”路径，已删除，改成 `precondition`。
+2. **ID 不能全 0 / 全 FF**，endian 只能是 0 或 1，model/version/capacity 不能为负；不满足就不认为读到了 `EntityDevice`。
+3. **ID 必须等于本次连接读回的那台泵**（`lastDeviceID`），防止把 A 泵的档案写到 B 泵。
+4. **设备名不是 `EQ` 开头时阻断**，需要用户显式确认“这是 MTM-1 贴敷泵”。
+5. **泵内已有密码（model != 0）且新值不同时阻断**，需要显式勾选覆盖 —— 否则原密码失效、原控制器也进不去。
+6. **写完必须读回校验**：2 秒后自动 `GET system 0/0`，`model == 期望值` 才置 `paired = true`；
+   不一致重试 2 次，仍不一致则报“写入未生效”，9 秒无回包也会结束等待。界面不会在没确认前说“已配对”。
+
+其余写命令（setMode / basal / temp / bolus / priming / rewinding）统一在 `canSend()` 里拦：
+未连接、未配对直接拒绝并写日志，不会出现“界面说发了、实际没发”。
+刷新状态的四条 GET 改成 0.25 秒间隔，避免泵端一次收太多命令。

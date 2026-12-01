@@ -151,6 +151,14 @@ struct PairWizardView: View {
                         .font(.system(size: 14))
                 }
 
+                if let prev = model.restorePassword, model.paired {
+                    Callout(text: "泵内密码已从 \(prev) 改成新值。如果输错了，可以一键写回旧值；写回同样会读回校验。",
+                            level: .warning)
+                    Button("写回旧密码 \(prev)") { model.restorePreviousPassword() }
+                        .buttonStyle(.bordered)
+                        .disabled(model.pairBusy)
+                }
+
                 if !model.pairStatus.isEmpty {
                     Callout(text: model.pairStatus, level: model.paired ? .normal : .warning)
                 }

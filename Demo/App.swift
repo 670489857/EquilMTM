@@ -64,6 +64,8 @@ final class PumpViewModel: ObservableObject {
     @Published var allowOverwrite = false
     @Published var pairBusy = false
     @Published var allowNonEquilWrite = false
+    @Published var restorePassword: Int?      // 上一次已知的泵内密码，可一键写回
+    private var previousPairPassword: Int?
 
     // 换敷贴向导
     @Published var changeBusy = false
@@ -179,6 +181,7 @@ final class PumpViewModel: ObservableObject {
             paired = false
             return
         }
+        previousPairPassword = pumpModelCode
         pendingPairPassword = password
         pairCheckAttempts = 0
         paired = false
@@ -193,6 +196,22 @@ final class PumpViewModel: ObservableObject {
             self.paired = false
             self.pairStatus = "9 秒内没有读到校验回包。泵可能没接受这次写入，可重试；不要连续猛点"
         }
+    }
+
+    /// 写错了密码就用同一份 20 字节档案把旧值写回去（不猜、不补零）。
+    func restorePreviousPassword() {
+        guard connected, let info = deviceInfo, EntityCodec.deviceInfoValid(info),
+              let prev = restorePassword else {
+            pairStatus = "没有可写回的旧密码"
+            return
+        }
+        pendingPairPassword = prev
+        pairCheckAttempts = 0
+        pairBusy = true
+        paired = false
+        session.send(PumpCommands.setDevicePassword(deviceInfo: info, password: prev))
+        pairStatus = "正在写回旧密码 \(prev)，2 秒后读回…"
+        scheduleReadBack(after: 2.0)
     }
 
     private func scheduleReadBack(after delay: TimeInterval) {
@@ -389,6 +408,11 @@ final class PumpViewModel: ObservableObject {
                     pairBusy = false
                     paired = true
                     needsOverwriteConfirm = false
+                    if let prev = previousPairPassword, prev != model {
+                        restorePassword = prev
+                    } else {
+                        restorePassword = nil
+                    }
                     pairStatus = "配对成功：泵内密码位已变成 \(model)"
                 } else if pairCheckAttempts < 2 {
                     pairCheckAttempts += 1

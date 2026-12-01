@@ -18,8 +18,8 @@ targets:
       path: Demo/Info.plist
       properties:
         CFBundleDisplayName: 科研3包
-        CFBundleShortVersionString: "0.7.0"
-        CFBundleVersion: "7"
+        CFBundleShortVersionString: "0.7.1"
+        CFBundleVersion: "8"
         UILaunchScreen: {}
         NSBluetoothAlwaysUsageDescription: 用于连接并控制微泰贴敷式胰岛素泵。
         NSBluetoothPeripheralUsageDescription: 用于连接并控制微泰贴敷式胰岛素泵。
@@ -31,6 +31,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.equilmtm.app
-        MARKETING_VERSION: "0.7.0"
-        CURRENT_PROJECT_VERSION: "7"
+        MARKETING_VERSION: "0.7.1"
+        CURRENT_PROJECT_VERSION: "8"
         SWIFT_VERSION: "5.9"
