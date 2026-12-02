@@ -23,6 +23,7 @@ struct PairWizardView: View {
     @State private var password = ""
     @State private var showAll = false
     @State private var confirmClear = false
+    @State private var useHex = false
 
     private var steps: [Step] { Step.allCases }
 
@@ -159,28 +160,46 @@ struct PairWizardView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("配对密码（4 位，可留空 = 写 0）")
+                        Text("配对密码（6 位，可留空 = 写 0）")
                             .font(.caption).foregroundStyle(.secondary)
                         Spacer()
-                        Text("\(password.count)/4")
+                        Text("\(password.count)/6")
                             .font(.caption2).monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
+                    Picker("解析方式", selection: $useHex) {
+                        Text("十进制").tag(false)
+                        Text("十六进制（AAPS）").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: useHex) { _ in
+                        let allowed = useHex ? "0123456789ABCDEF" : "0123456789"
+                        password = String(password.uppercased().filter { allowed.contains($0) }.prefix(6))
+                    }
+
                     FieldShell {
-                        TextField("0-9 / A-F", text: $password)
+                        TextField(useHex ? "6 位 0-9 / A-F" : "6 位数字", text: Binding(
+                            get: { password },
+                            set: { raw in
+                                let allowed = useHex ? "0123456789ABCDEF" : "0123456789"
+                                password = String(raw.uppercased()
+                                    .filter { allowed.contains($0) }
+                                    .prefix(6))
+                            }
+                        ))
                             .textInputAutocapitalization(.characters)
                             .autocorrectionDisabled()
                             .font(.system(.body, design: .monospaced))
                     }
                 }
 
-                Text("泵把 4 位码按十六进制存：\(passwordNumericText)。这是 AAPS 的原始算法（PwdUtils.decode：每位字符左移 4 位再或），不是我们改的。留空 = 0（只有泵里本来没密码时才会写 0）。")
+                Text("将写入：\(passwordNumericText)。十进制就是原样数字（123456 → 123456）；十六进制是 AAPS 的 PwdUtils.decode 算法（123456 → 0x123456）。不知道选哪个就看上面「泵内密码位」，它把两种写法都列出来了。")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if let existing = model.pumpModelCode, existing != 0 {
-                    Callout(text: "泵内已有密码 \(model.hexCode(existing))（十六进制）。这一页只做校验：输入一致才算配对成功，输错不会写入任何字节。",
+                    Callout(text: "泵内已有密码 \(model.hexCode(existing))（十六进制，= \(existing)）。这一页只做校验：输入一致才配对成功，输错不写任何字节。",
                             level: .normal)
                     Button("清空泵内密码（危险）") { confirmClear = true }
                         .buttonStyle(.bordered)
@@ -210,7 +229,7 @@ struct PairWizardView: View {
                         InfoRow(label: "连接", value: model.stateText,
                                 level: model.connected ? .success : .warning)
                         Divider()
-                        InfoRow(label: "密码", value: password.isEmpty ? "不改（留空）" : password)
+                        InfoRow(label: "密码", value: password.isEmpty ? "0（清空）" : passwordNumericText)
                     }
                 }
                 Callout(text: "配对完成后泵就归这台手机控制，别的控制器连不上。要换回去必须先解绑。", level: .warning)
@@ -297,10 +316,10 @@ struct PairWizardView: View {
                 step = .confirm
             } else if password.isEmpty {
                 model.pair(password: 0)
-            } else if passwordHex.count == password.count, let value = Int(passwordHex, radix: 16) {
+            } else if let value = parsedPassword {
                 model.pair(password: value)
             } else {
-                model.pairStatus = "密码只能含 0-9 / A-F；非法字符不会被写入"
+                model.pairStatus = useHex ? "十六进制只能含 0-9 / A-F" : "十进制只能含 0-9"
             }
         case .confirm:
             model.refreshStatus()
@@ -311,10 +330,17 @@ struct PairWizardView: View {
         password.uppercased().filter { "0123456789ABCDEF".contains($0) }
     }
 
+    private var parsedPassword: Int? {
+        if password.isEmpty { return 0 }
+        return useHex ? Int(password, radix: 16) : Int(password)
+    }
+
     private var passwordNumericText: String {
-        if passwordHex.isEmpty { return "0" }
-        let v = Int(passwordHex, radix: 16) ?? 0
-        return "\(passwordHex) = \(v)"
+        guard let v = parsedPassword else { return "格式不对" }
+        if useHex {
+            return String(format: "0x%@ = %d", password, v)
+        }
+        return String(format: "%d = 0x%06X", v, v)
     }
 
     private func smallButton(_ title: String, action: @escaping () -> Void) -> some View {

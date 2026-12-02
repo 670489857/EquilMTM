@@ -218,7 +218,7 @@ final class PumpViewModel: ObservableObject {
     }
 
     func hexCode(_ value: Int) -> String {
-        String(format: "%04X", value)
+        String(format: "%06X", value)
     }
 
     /// 清空泵内密码：SET model=0。只有用户显式确认后才调。
