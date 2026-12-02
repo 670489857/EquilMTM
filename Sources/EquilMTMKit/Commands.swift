@@ -302,8 +302,8 @@ public enum PumpCommands {
                 EntityCodec.priming(units))
     }
 
-    /// 推杆退回：vendor `setRewinding(amount)` 同样走 `amount*4/25`。
-    /// 200U → 32000 步，和 AAPS 换储药器写的 32000 步对齐；泵到底会自己停。
+    /// 推杆退回：AAPS `EquilFraViewModel.doDressing` 调 `rewind(0x30D40 = 200000)`，
+    /// vendor `setRewinding(amount)` 再走 `amount*4/25` → 32000。所以 200U 就是羽包自己的值。
     public static func rewind(units: Double = 200) -> PumpMessage {
         message(PumpBus.deliveryPort, .set, DeliveryParameter.rewinding.rawValue,
                 EntityCodec.priming(units))
