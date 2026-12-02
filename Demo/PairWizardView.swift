@@ -22,6 +22,7 @@ struct PairWizardView: View {
     @State private var step: Step = .assemble
     @State private var password = ""
     @State private var showAll = false
+    @State private var confirmClear = false
 
     private var steps: [Step] { Step.allCases }
 
@@ -42,6 +43,12 @@ struct PairWizardView: View {
             bottomBar
         }
         .background(AapsUI.background)
+        .alert("确认清空泵内密码？", isPresented: $confirmClear) {
+            Button("取消", role: .cancel) {}
+            Button("清空", role: .destructive) { model.clearPassword() }
+        } message: {
+            Text("会把泵的 model 字段写成 0。之后任何知道设备 ID 的控制器都能直连，原密码失效。")
+        }
     }
 
     @ViewBuilder
@@ -109,7 +116,8 @@ struct PairWizardView: View {
                         InfoRow(label: "连接状态", value: model.stateText,
                                 level: model.connected ? .success : .warning)
                         Divider()
-                        InfoRow(label: "泵内密码位", value: model.pumpModelCode.map { "\($0)" } ?? "-")
+                        InfoRow(label: "泵内密码位",
+                                value: model.pumpModelCode.map { "\(model.hexCode($0))（十六进制，= \($0)）" } ?? "-")
                     }
                 }
                 if !model.connected {
@@ -166,17 +174,18 @@ struct PairWizardView: View {
                     }
                 }
 
-                Text("按十六进制写入：\(passwordNumericText)。只允许 0-9 与 A-F；留空等于写入 0（清除泵内密码），不是「不改」。这个值会写进泵的 model 字段，解绑时还要用它。")
+                Text("泵把 4 位码按十六进制存：\(passwordNumericText)。这是 AAPS 的原始算法（PwdUtils.decode：每位字符左移 4 位再或），不是我们改的。留空 = 0（只有泵里本来没密码时才会写 0）。")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                if let existing = model.pumpModelCode, existing != 0, !password.isEmpty,
-                   Int(password, radix: 16) != existing, !model.allowOverwrite {
-                    Callout(text: "泵内已存在密码 \(existing)。再写入新值会替换它，原密码就失效了 —— 确认这台泵归你管再打开下面的开关。",
-                            level: .critical)
-                    Toggle("确认覆盖泵内已有密码", isOn: $model.allowOverwrite)
-                        .font(.system(size: 14))
+                if let existing = model.pumpModelCode, existing != 0 {
+                    Callout(text: "泵内已有密码 \(model.hexCode(existing))（十六进制）。这一页只做校验：输入一致才算配对成功，输错不会写入任何字节。",
+                            level: .normal)
+                    Button("清空泵内密码（危险）") { confirmClear = true }
+                        .buttonStyle(.bordered)
+                        .tint(.red)
+                        .disabled(model.pairBusy || !model.connected)
                 }
 
                 if let prev = model.restorePassword {

@@ -180,11 +180,23 @@ final class PumpViewModel: ObservableObject {
             paired = false
             return
         }
-        // 泵里已有密码且和新值不同：覆盖会让原密码失效，必须显式确认
-        if let existing = pumpModelCode, existing != 0, existing != password, !allowOverwrite {
-            needsOverwriteConfirm = true
-            pairStatus = "泵内已有密码 \(existing)，覆盖会替换它；勾选「确认覆盖」后再写入"
-            paired = false
+        // 严格照 AAPS EquilPump.bind()：model==0 才写；非 0 只做“校验”，永不覆盖
+        if let existing = pumpModelCode, existing != 0 {
+            if existing == password {
+                paired = true
+                pairedDeviceName = deviceName
+                UserDefaults.standard.set(deviceName, forKey: "pairedDeviceName")
+                pairStatus = "密码匹配（\(hexCode(existing))），已配对；泵里不需要改任何东西"
+            } else {
+                paired = false
+                if password == 0 {
+                    pairStatus = "泵内已有密码 \(hexCode(existing))，必须输它才能配对。留空不会清空；要清空请点下面的红色按钮"
+                } else {
+                    pairStatus = "密码有误：泵内是 \(hexCode(existing))，你输入的是 \(hexCode(password))。不会写入任何字节"
+                }
+            }
+            pairBusy = false
+            pendingPairPassword = nil
             return
         }
         previousPairPassword = pumpModelCode
@@ -203,6 +215,27 @@ final class PumpViewModel: ObservableObject {
             self.paired = false
             self.pairStatus = "9 秒内没有读到校验回包。泵可能没接受这次写入，可重试；不要连续猛点"
         }
+    }
+
+    func hexCode(_ value: Int) -> String {
+        String(format: "%04X", value)
+    }
+
+    /// 清空泵内密码：SET model=0。只有用户显式确认后才调。
+    func clearPassword() {
+        guard connected, let info = deviceInfo, EntityCodec.deviceInfoValid(info),
+              let id = EntityCodec.deviceIdentifier(info), id == lastDeviceID else {
+            pairStatus = "没有有效的设备档案，不能清空密码"
+            return
+        }
+        previousPairPassword = pumpModelCode
+        pendingPairPassword = 0
+        pairCheckAttempts = 0
+        pairBusy = true
+        paired = false
+        session.send(PumpCommands.setDevicePassword(deviceInfo: info, password: 0))
+        pairStatus = "已请求清空密码（写 0），2 秒后读回校验…"
+        scheduleReadBack(after: 2.0)
     }
 
     /// 写错了密码就用同一份 20 字节档案把旧值写回去（不猜、不补零）。
