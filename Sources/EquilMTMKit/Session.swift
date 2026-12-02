@@ -30,7 +30,9 @@ public final class PumpSession {
     public func scan() { ble.startScan() }
     public func stopScan() { ble.stopScan() }
     public func connect(_ device: PumpDevice) { ble.connect(device) }
+    public func reconnect() { ble.reconnect() }
     public func disconnect() { ble.disconnect() }
+    public var selectedDevice: PumpDevice? { ble.selectedDevice }
 
     public func send(_ message: PumpMessage, chunkSize: Int = 20) {
         let frames = FrameEncoder.frames(for: message, chunkSize: chunkSize)

@@ -71,7 +71,7 @@ struct PairWizardView: View {
                                 if model.scanning { model.stopScan() } else { model.scan() }
                             }
                         }
-                        Text(model.scanning ? "扫描中…" : "已发现 \(model.visibleDevices.count) 台")
+                        Text(model.scanning ? "扫描中…" : "已发现 \(model.visibleDevices.count) 台 · 泵同时只接受一台手机，先关掉原控制器")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
@@ -89,7 +89,6 @@ struct PairWizardView: View {
                             ForEach(list) { dev in
                                 Button {
                                     model.connect(dev)
-                                    step = .password
                                 } label: {
                                     devRow(dev)
                                 }
@@ -113,9 +112,35 @@ struct PairWizardView: View {
                         InfoRow(label: "泵内密码位", value: model.pumpModelCode.map { "\($0)" } ?? "-")
                     }
                 }
+                if !model.connected {
+                    Callout(text: "现在没有连接：\(model.stateText)。第 2 步点设备后要等它变成「已连接」再进来。",
+                            level: .critical)
+                    HStack(spacing: 10) {
+                        Button("重试连接") { model.reconnect() }
+                            .buttonStyle(.borderedProminent)
+                        Button("回上一步") { step = .scanPick }
+                            .buttonStyle(.bordered)
+                    }
+                }
+
                 Button("重新读取泵信息") { model.readDeviceInfo() }
                     .buttonStyle(.bordered)
                     .disabled(!model.connected)
+
+                if !model.debugLines.isEmpty {
+                    DisclosureGroup("连接日志（发给开发者看）") {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(Array(model.debugLines.prefix(8)), id: \.self) { line in
+                                Text(line)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .font(.system(size: 12))
+                }
 
                 if let n = model.deviceName, !n.uppercased().hasPrefix("EQ") {
                     Callout(text: "当前选的是「\(n)」，名字不是 EQ 开头。往非贴敷泵写 EntityDevice 有风险，确认型号后再打开开关。",
@@ -200,7 +225,13 @@ struct PairWizardView: View {
             }
             Spacer(minLength: 6)
             if model.selectedID == dev.id {
-                Text("已选").font(.caption2).foregroundStyle(AapsUI.accent)
+                if model.connected {
+                    Text("已连接").font(.caption2).foregroundStyle(.green)
+                } else if model.stateText.contains("连接中") || model.stateText.contains("重连") {
+                    Text("连接中…").font(.caption2).foregroundStyle(.orange)
+                } else {
+                    Text("点一下重连").font(.caption2).foregroundStyle(.secondary)
+                }
             }
         }
         .contentShape(Rectangle())
@@ -227,7 +258,7 @@ struct PairWizardView: View {
     private var primaryTitle: String {
         switch step {
         case .assemble: return "开始扫描"
-        case .scanPick: return "重新扫描"
+        case .scanPick: return model.connected ? "下一步" : "重新扫描"
         case .password: return model.pairBusy ? "校验中…" : (model.paired ? "下一步" : "写入配对")
         case .confirm:  return "完成"
         }
@@ -251,7 +282,7 @@ struct PairWizardView: View {
             step = .scanPick
             model.scan()
         case .scanPick:
-            if !model.scanning { model.scan() }
+            if model.connected { step = .password } else if !model.scanning { model.scan() }
         case .password:
             if model.paired {
                 step = .confirm

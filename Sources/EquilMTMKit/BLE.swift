@@ -49,6 +49,11 @@ public final class PumpBLE: NSObject {
     private var lastPublish = Date.distantPast
     private var pendingScan = false
     private var scanTimer: Timer?
+    private var connectTimer: Timer?
+    private var currentDevice: PumpDevice?
+    private var currentPeripheral: CBPeripheral?
+    private var pendingServiceCount = 0
+    private var bestFallbackCharacteristic: CBCharacteristic?
 
     public override init() {
         super.init()
@@ -106,7 +111,17 @@ public final class PumpBLE: NSObject {
             return
         }
         debug("connect -> \(device.name) (\(device.id.uuidString))")
+        currentDevice = device
+        currentPeripheral = entry.peripheral
         stopScan()
+        connectTimer?.invalidate()
+        connectTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
+            guard let self, self.characteristic == nil else { return }
+            self.onStateChange?(.failed("连接超时：15 秒内没拿到可写特征"))
+            self.debug("connect timeout")
+            self.central.cancelPeripheralConnection(entry.peripheral)
+        }
+        bestFallbackCharacteristic = nil
         self.peripheral = entry.peripheral
         entry.peripheral.delegate = self
         onStateChange?(.connecting)
@@ -114,11 +129,43 @@ public final class PumpBLE: NSObject {
     }
 
     public func disconnect() {
+        connectTimer?.invalidate(); connectTimer = nil
         if let peripheral { central.cancelPeripheralConnection(peripheral) }
         characteristic = nil
         peripheral = nil
+        currentDevice = nil
         onStateChange?(.idle)
     }
+
+    /// 重连刚才选的那台（握手失败或掉线时用）
+    public func reconnect() {
+        guard let device = currentDevice else {
+            onStateChange?(.failed("没有可重连的设备，请重新扫描"))
+            return
+        }
+        if found[device.id] != nil {
+            connect(device)
+            return
+        }
+        guard let peripheral = currentPeripheral else {
+            onStateChange?(.failed("设备引用已失效，回第 2 步重新扫描"))
+            return
+        }
+        debug("reconnect 用缓存 peripheral -> \(device.name)")
+        characteristic = nil
+        bestFallbackCharacteristic = nil
+        peripheral.delegate = self
+        onStateChange?(.connecting)
+        central.connect(peripheral, options: nil)
+        connectTimer?.invalidate()
+        connectTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
+            guard let self, self.characteristic == nil else { return }
+            self.onStateChange?(.failed("连接超时：15 秒内没拿到可写特征"))
+            self.central.cancelPeripheralConnection(peripheral)
+        }
+    }
+
+    public var selectedDevice: PumpDevice? { currentDevice }
 
     /// 按帧逐包写入；若特征只支持 write-with-response 则逐包等待回调（由上层节流）
     public func write(_ frame: Data) {
@@ -180,19 +227,23 @@ extension PumpBLE: CBCentralManagerDelegate {
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        debug("didConnect，开始找服务 F000")
-        peripheral.discoverServices([Self.serviceUUID])
+        // 不再按 F000 过滤：不同固件/贴牌可能换 UUID，先拿全量再挑
+        debug("didConnect，开始发现全部服务")
+        peripheral.discoverServices(nil)
     }
 
     public func centralManager(_ central: CBCentralManager,
                                didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        connectTimer?.invalidate(); connectTimer = nil
         onStateChange?(.failed("连接失败：\(error?.localizedDescription ?? "未知原因")"))
     }
 
     public func centralManager(_ central: CBCentralManager,
                                didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        connectTimer?.invalidate(); connectTimer = nil
         characteristic = nil
-        onStateChange?(.idle)
+        debug("didDisconnect err=\(error?.localizedDescription ?? "none")")
+        onStateChange?(.failed("连接被断开：\(error?.localizedDescription ?? "泵主动断开或超出范围")"))
     }
 }
 
@@ -200,9 +251,11 @@ extension PumpBLE: CBPeripheralDelegate {
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         debug("didDiscoverServices -> \(peripheral.services?.map { $0.uuid.uuidString }.joined(separator: ",") ?? "nil") err=\(error?.localizedDescription ?? "none")")
         guard let services = peripheral.services, !services.isEmpty else {
-            onStateChange?(.failed("没有发现 F000 服务"))
+            onStateChange?(.failed("这台设备没有暴露任何 GATT 服务（可能不是 BLE 泵）"))
             return
         }
+        pendingServiceCount = services.count
+        bestFallbackCharacteristic = nil
         for service in services {
             peripheral.discoverCharacteristics(nil, for: service)
         }
@@ -210,17 +263,41 @@ extension PumpBLE: CBPeripheralDelegate {
 
     public func peripheral(_ peripheral: CBPeripheral,
                            didDiscoverCharacteristicsFor service: CBService, error: Error?) {
-        guard let chars = service.characteristics else { return }
+        if let error { debug("chars error \(service.uuid.uuidString): \(error.localizedDescription)") }
+        pendingServiceCount = max(0, pendingServiceCount - 1)
+        let chars = service.characteristics ?? []
         debug("service \(service.uuid.uuidString) chars=\(chars.map { $0.uuid.uuidString }.joined(separator: ","))")
-        // 优先精确匹配 F001；否则退一步取第一个可写特征
-        let exact = chars.first { $0.uuid == Self.characteristicUUID }
-        let writable = chars.first { $0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse) }
-        guard let ch = exact ?? writable else {
-            onStateChange?(.failed("服务 \(service.uuid.uuidString) 下没有可写特征"))
-            return
+
+        if characteristic == nil {
+            // 1) 精确 F001
+            if let exact = chars.first(where: { $0.uuid == Self.characteristicUUID }) {
+                adopt(exact, on: peripheral)
+            } else if let writable = chars.first(where: {
+                $0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse)
+            }) {
+                // 2) 任意可写特征先记下，全部服务扫完再决定
+                if bestFallbackCharacteristic == nil {
+                    bestFallbackCharacteristic = writable
+                } else if let best = bestFallbackCharacteristic,
+                          writable.properties.contains(.notify) && !best.properties.contains(.notify) {
+                    bestFallbackCharacteristic = writable
+                }
+            }
         }
+
+        if pendingServiceCount == 0, characteristic == nil, let fallback = bestFallbackCharacteristic {
+            adopt(fallback, on: peripheral)
+        } else if pendingServiceCount == 0, characteristic == nil {
+            onStateChange?(.failed("所有服务里都没有可写特征，确认这是微泰 BLE 泵"))
+        }
+    }
+
+    private func adopt(_ ch: CBCharacteristic, on peripheral: CBPeripheral) {
+        guard characteristic == nil else { return }
+        connectTimer?.invalidate(); connectTimer = nil
         characteristic = ch
         writeType = ch.properties.contains(.write) ? .withResponse : .withoutResponse
+        debug("选中特征 \(ch.uuid.uuidString) write=\(writeType == .withResponse ? "resp" : "noResp") notify=\(ch.properties.contains(.notify))")
         if ch.properties.contains(.notify) || ch.properties.contains(.indicate) {
             peripheral.setNotifyValue(true, for: ch)
         }

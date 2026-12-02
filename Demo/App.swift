@@ -234,6 +234,10 @@ final class PumpViewModel: ObservableObject {
         session.scan()
     }
     func stopScan() { session.stopScan() }
+    func reconnect() {
+        stateText = "重连中…"
+        session.reconnect()
+    }
     func connect(_ device: PumpDevice) {
         selectedID = device.id
         deviceName = device.name
